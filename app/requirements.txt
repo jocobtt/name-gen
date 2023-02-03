@@ -1,0 +1,13 @@
+streamlit
+Flask
+pandas
+awscli
+awswrangler
+seaborn
+boto3
+
+# for our model 
+markovify
+pytorch
+keras #?
+
