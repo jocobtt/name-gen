@@ -5,7 +5,7 @@ def app():
 
     st.markdown(
         """
-        This multi-page web app takes the input of the parents name, date the child is born, gender and outputs the name of the child. 
+        This multi-page web app that takes the input of the parents name(s), gender and outputs a suggested name of the child. 
 
         This is a work in progress so please provide feedback as things come up. It is largely made for fun but if you have any suggestions please let me know.
         """
@@ -23,15 +23,16 @@ def app():
     st.markdown(
         """
         - visualizations of popularity of names
-        - log summarizations
-        - container scans for security
-        - fedramp environment logs
+        - name generatation using RNNs
+        - name generation using BERT
+        - MLFlow tracking of model performance
+
         """
     )
 
     st.header("Don't see what you are looking for?")
     st.markdown(
         """
-        You can either make a request for a particular demo via this [page](http://localhost:8501/?page=Demo+request) or reach out to me on [LinkedIn](https://www.linkedin.com/in/robert-lee-5b5b2b1a1/).
+        You can either make a request for a particular demo via this [page](http://localhost:8501/?page=Demo+request) or reach out to me on [LinkedIn](https://www.linkedin.com/in/jacob-braswell).
         """
     )

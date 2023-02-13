@@ -1,4 +1,4 @@
-import torch
+"""import torch
 import torch.nn as nn
 import torch.optim as optim
 import mlflow
@@ -7,6 +7,9 @@ import numpy as np
 
 # names dataset load 
 from nltk.corpus import names
+# # https://data.chhs.ca.gov/dataset/most-popular-baby-names-2005-current
+# https://www.kaggle.com/datasets/kaggle/us-baby-names?select=NationalNames.csv
+# https://data.world/datasets/baby-names
 
 male_names = names.words("male.txt")
 female_names = names.words("female.txt")
@@ -54,3 +57,4 @@ def generate_name_func(start_string: str)-> str:
         char_to_ix = mlflow.pytorch.load_param("char_to_ix")
         ix_to_char = mlflow.pytorch.load_param("ix_to_char")
     return generate_name(model, start_string)
+"""

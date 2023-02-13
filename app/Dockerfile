@@ -7,10 +7,10 @@ EXPOSE 8501
 RUN mkdir /work
 WORKDIR /work
 COPY requirements.txt requirements.txt
-COPY test_app2.py test_app2.py
+COPY main_page.py main_page.py
 COPY multiapp.py multiapp.py
-COPY ./apps .
+COPY ./pages .
 
 RUN pip3 install -r requirements.txt
 
-CMD streamlit run test_app2.py
+CMD streamlit run main_page.py
