@@ -21,12 +21,11 @@ def generate_name(gender):
         return model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
 
 
-def app():
-    st.title("Name Generator: Input the following fields to generate a name")
+st.title("Name Generator: Input the following fields to generate a name")
 
-    # Get user input for gender
-    gender = st.selectbox("Select a gender", ["male", "female"])
+# Get user input for gender
+gender = st.selectbox("Select a gender", ["male", "female"])
 
-    # Generate and display a name
-    name = generate_name(gender)
-    st.write("Your generated name is:", name)
+# Generate and display a name
+name = generate_name(gender)
+st.write("Your generated name is:", name)

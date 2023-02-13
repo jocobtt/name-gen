@@ -15,7 +15,3 @@ https://github.com/smirzaei/pytorch-generating-names-rnn
 
 See if we can't also try using bloom for this 
 
-
-multi page app not working - https://docs.streamlit.io/library/get-started/multipage-apps/create-a-multipage-app
-
-https://github.com/giswqs/streamlit-geospatial

@@ -1,5 +1,5 @@
 import streamlit as st 
-#from transformers import pipeline, AutoTokenizer, AutoModelWithLMHead
+from transformers import pipeline, AutoTokenizer, AutoModelWithLMHead
 import torch
 
 def convert(gender):
@@ -22,11 +22,11 @@ def convert(gender):
 #    result = model(text, repetition_penalty = 2.0, max_length=200, num_beams = 2, num_beam_groups = 2, top_k=1, temperature=0.9, diversity_penalty = 0.9)
 #    return result[0]['generated_text']
 
-def app():
-    st.title("Bloom: Input the following fields to generate a name")
-    #text = st.text_input("Enter gender, parent_name, parent_name2, and birth_date")
-    #if st.button("Generate a name"):
-        #result = convert(text)
-        #st.success(result)
+
+st.title("Bloom: Input the following fields to generate a name")
+text = st.text_input("Enter gender, parent_name, parent_name2, and birth_date")
+if st.button("Generate a name"):
+    result = convert(text)
+    st.success(result)
 
 # https://huggingface.co/spaces/sandeepmajumdar/Bloom-Slim-Text-Generation/tree/main
