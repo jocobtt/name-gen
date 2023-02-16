@@ -5,7 +5,7 @@ seaborn
 
 
 # for our model 
-#markovify
+markovify
 torch
 mlflow
 keras #?

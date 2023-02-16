@@ -24,7 +24,8 @@ def convert(gender):
 
 
 st.title("Bloom: Input the following fields to generate a name")
-text = st.text_input("Enter gender, parent_name, parent_name2, and birth_date")
+text = st.text_input("Enter gender of baby:")
+real_text = "generate a name for a baby" + text  
 if st.button("Generate a name"):
     result = convert(text)
     st.success(result)
