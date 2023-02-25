@@ -1,0 +1,13 @@
+fastapi
+uvicorn
+gunicorn
+fastapi-utils
+fastapi-pagination
+
+
+# for our model 
+markovify
+torch
+mlflow
+keras 
+
