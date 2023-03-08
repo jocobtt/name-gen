@@ -1,6 +1,9 @@
 <script setup>
-import NavBar from './components/NavBar.vue'
-import InputForm from './components/InputForm.vue'
+import AppIntroduction from "./components/AppIntroduction.vue";
+import NavBar from './components/NavBar.vue';
+import AuthorCredits from "./components/AuthorCredits.vue";
+import InputForm from './components/InputForm.vue';
+//import AppFooter from './components/AppFooter.vue';
 </script>
 
 <template>
