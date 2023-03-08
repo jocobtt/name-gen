@@ -3,7 +3,7 @@ Idea here is to host a simple streamlit app that can generate baby names and hos
 
 Eventually lets try using firebase and react or something to do this in order to learn app dev better
 
-Plug this into mlflow as well since having some sort of mlops part would be helpful for learning/blogging. ie - https://github.com/ml-starter-packs
+Plug this into mlflow as well since having some sort of mlops part would be helpful for learning/blogging. 
 
 https://github.com/k3ai
 
