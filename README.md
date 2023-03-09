@@ -15,3 +15,8 @@ https://github.com/smirzaei/pytorch-generating-names-rnn
 
 See if we can't also try using bloom for this 
 
+
+App dev side of things:
+https://testdriven.io/blog/developing-a-single-page-app-with-fastapi-and-vuejs/ **
+https://vuejsexamples.com/machine-learning-project-that-predicts-whether-an-email-is-spam-or-not/ **
+https://github.com/adam-kwiatkowski/spambase-ml/blob/master

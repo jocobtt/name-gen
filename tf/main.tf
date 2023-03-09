@@ -23,8 +23,23 @@ provider "google-beta" {
   project     = var.project_id
 }
 
+# create a service account to attribute to the bucket 
+resource "google_service_account" "gcs_sa" {
+  account_id   = "gcs-sa"
+  display_name = "GCS SA"
+}
 
 
+# create cloud storage bucket for storing the model states and other artifacts
+resource "google_storage_bucket" "gcs_bucket" {
+  name          = "bby-gcr-namez-bucket"
+  location      = var.location
+  storage_class = "REGIONAL" # what other options do I have? 
+  # secure the bucket 
+  uniform_bucket_level_access = true
+  service_account_email       = google_service_account.gcs_sa.email
+  
+}
 
 resource "google_cloud_run_service" "gcr_service" {
   name     = "mygcrservice"
