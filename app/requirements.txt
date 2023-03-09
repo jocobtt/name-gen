@@ -1,10 +1,13 @@
 streamlit
-Flask
+fastapi
+uvicorn
 pandas
-seaborn
+
 
 
 # for our model 
+datasets
+transformers
 markovify
 torch
 mlflow

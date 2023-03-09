@@ -1,11 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import HomeView from '@/views/HomeView.vue';
-import RegisterView from '@/views/RegisterView.vue'; // don't need
-import LoginView from '@/views/LoginView.vue'; // don't need
 import DashboardView from '@/views/DashboardView.vue';
 import AboutView from '@/views/AboutView.vue';
 import RandomNameView from '@/views/RandomNameView.vue';
-import EditNoteView from '@/views/EditNoteView.vue';
+import GeneratedNameView from '@/views/GeneratedNameView.vue';
 import store from '@/store'; // NEW
 
 
@@ -14,16 +12,6 @@ const routes = [
     path: '/',
     name: "Home",
     component: HomeView,
-  },
-  {
-    path: '/register',
-    name: 'Register',
-    component: RegisterView,
-  },
-  {
-    path: '/login',
-    name: 'Login',
-    component: LoginView,
   },
   {
     path: '/about',
@@ -37,24 +25,16 @@ const routes = [
     meta: { requiresAuth: true },
   },
   {
+    path: "/generatedName",
+    name: "GeneratedName",
+    component: GeneratedNameView,
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/dashboard',
     name: 'Dashboard',
     component: DashboardView,
     meta: { requiresAuth: true },
-  },
-  {
-    path: '/note/:id',
-    name: 'Note',
-    component: NoteView,
-    meta: { requiresAuth: true },
-    props: true,
-  },
-  {
-    path: '/editnote/:id',
-    name: 'EditNote',
-    component: EditNoteView,
-    meta: { requiresAuth: true },
-    props: true,
   },
 ]
 

@@ -2,21 +2,15 @@
   <div class="flex flex-col gap-8">
     <div class="flex flex-col gap-4">
       <div>
-        <textarea id="email_text"
-                  v-model="emailText"
+        <textarea id="baby_text"
+                  v-model="babyText"
                   class="block p-2.5 w-full text-sm text-gray-900 bg-gray-50 rounded-lg border border-gray-300 dark:bg-zinc-700 dark:border-zinc-600 dark:placeholder-gray-400 dark:text-white"
-                  placeholder="Paste the text of an email here"
+                  placeholder="Input gender of baby here: "
                   rows="16"></textarea>
       </div>
       <div class="flex w-full gap-2">
         <button class="bg-purple-500 hover:bg-purple-600 focus:ring-4 ring-purple-300 p-2.5 text-white rounded-lg grow"
-                @click="getEmailClass">Submit
-        </button>
-        <button @click="setSampleEmail('non-spam')" class="bg-purple-500 hover:bg-purple-600 focus:ring-4 ring-purple-300 p-2 5 text-white rounded-lg aspect-square">
-          <IconEmail class="mx-auto"/>
-        </button>
-        <button @click="setSampleEmail('spam')" class="bg-purple-500 hover:bg-purple-600 focus:ring-4 ring-purple-300 p-2 5 text-white rounded-lg aspect-square">
-          <IconEmailSpam class="mx-auto"/>
+                @click="getBabyName">Submit
         </button>
       </div>
     </div>
@@ -26,27 +20,26 @@
 
 <script>
 import ResultDisplay from "@/components/ResultDisplay.vue";
-import emails from "@/assets/sample-emails.json";
-import IconEmail from "@/components/icons/IconEmail.vue";
-import IconEmailSpam from "@/components/icons/IconEmailSpam.vue";
+import names from "@/assets/sample-name.json";
+
 export default {
   name: "InputForm",
-  components: {IconEmailSpam, IconEmail, ResultDisplay},
+  components: {ResultDisplay},
   data() {
     return {
-      emailText: "",
+      babyText: "",
       result: ""
     }
   },
   methods: {
-    getEmailClass() {
+    getNameClass() {
       fetch('http://localhost:8000/spam/predict', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          text: this.emailText
+          text: this.babyText
         })
       })
           .then(response => response.json())
@@ -55,11 +48,11 @@ export default {
           })
     },
     setSampleEmail(type) {
-      this.emailText = emails[type]
+      this.babyText = names[type]
     }
   },
   watch: {
-    emailText: function () {
+    babyText: function () {
       this.result = "";
     }
   }

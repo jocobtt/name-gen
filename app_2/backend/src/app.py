@@ -32,12 +32,14 @@ app.add_middleware(
 def home():
     return "Welcome to baby name generator!"
 
-@app.get("/random_generator/{gender}")
+@app.post("/random_generator/{gender}")
 async def random_gen(gender: str):
     name = generate_name(gender)
     return {"name": name}
-    
+
+
 """
+# using RNN
 @app.post("/predict/{gender}")
 async def predict(gender: str):
     preds = model.predict(gender)
@@ -48,6 +50,13 @@ async def predict(gender: str):
 async def model_summary():
     model_sum = model.summary()
     return {"model_summary": model_sum}
+
+# generated names using LLM 
+@app.get("/generated_names")
+async def generated_names(gender: str):
+    preds = model.predict(gender)
+    return {"generated_names": preds}
+
 """
 # mlops side of things - how model has been doing over time.. 
 
@@ -59,11 +68,12 @@ async def model_summary():
 
 def generate_name(gender):
     import markovify
-    import pandas as pd 
+    import pandas as pd
+    from datasets import load_dataset
     # upload this dataset to cloud storage 
-    df = pd.read_table("/Users/jabras/Downloads/names/yob2015.txt", header=None, sep = ",")
+    data = load_dataset("jbrazzy/baby_names", split="train")
 
-    df = df.rename(columns = {df.columns[0]: "Names", df.columns[1]: "Sex", df.columns[2]: "Count"})
+    df = data.to_pandas()
 
 
 #    take out first column where second column is M 
