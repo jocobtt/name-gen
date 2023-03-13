@@ -13,50 +13,69 @@ jobs:
           gcloud_service_key: "${{ secrets.JSON_GCLOUD_SERVICE_ACCOUNT_JSON }}"
           registry: gcr.io
           project_id: seventh-history-374820
-          image_name: node-red
-          image_tag: node-red-${{ github.sha }}, ${{ github.sha }}
-          dockerfile: ./Node-Red-Intro/Dockerfile
-          context: ./Node-Red-Intro
+          image_name: name-gen
+          image_tag: latest #name-gen-${{ github.sha }}, ${{ github.sha }}
+          dockerfile: ./app/Dockerfile
+          context: ./docker
           target: build
-  deploy:
-    name: Terraform Deploy
-    runs-on: ubuntu-latest
-    needs: build_Docker_image
-    defaults:
-      run:
-        working-directory: gcp
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v2
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v1
-        with:
-          cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
-      - name: Terraform Format
-        id: fmt
-        run: terraform fmt -check
-      - name: Terraform Init
-        id: init
-        run: terraform init
-      - name: Terraform set deploy version variable
-        run: |
-          curl \
-            --header "Authorization: Bearer ${{ secrets.TF_API_TOKEN }}" \
-            --header "Content-Type: application/vnd.api+json" \
-            --request PATCH \
-            --data '{
-                      "data": {
-                        "id":"${{ secrets.TF_APP_VERSION_VAR_ID }}",
-                        "type":"vars",
-                        "attributes": {
-                          "key":"app_version",
-                          "value":"${{ github.sha }}"
-                        }
-                      }
-                    }' \
-            https://app.terraform.io/api/v2/vars/${{ secrets.TF_APP_VERSION_VAR_ID }}
-      - name: Terraform Plan
-        id: plan
-        run: terraform plan -no-color
-      - name: Terraform Apply
-        run: terraform apply -auto-approve
+    
+  # fastapi-build:
+    # name: fastapi
+    # runs-on: ubuntu-latest
+    # steps:
+      # - uses: actions/checkout@v3
+      # - name: Building and pushing the image
+        # uses: ./
+ #       uses: RafikFarhad/push-to-gcr-github-action@v5-beta # <- use this on your workflow
+        # with:
+          # gcloud_service_key: "${{ secrets.JSON_GCLOUD_SERVICE_ACCOUNT_JSON }}"
+          # registry: gcr.io
+          # project_id: seventh-history-374820
+          # image_name: name-gen
+          # image_tag: latest #name-gen-${{ github.sha }}, ${{ github.sha }}
+          # dockerfile: ./app_2/backend/Dockerfile
+          # context: ./docker
+          # target: build
+  
+  #deploy:
+  #  name: Terraform Deploy
+  #  runs-on: ubuntu-latest
+  #  needs: build_Docker_image
+  #  defaults:
+  #    run:
+  #      working-directory: gcp
+  #  steps:
+      # - name: Checkout
+        # uses: actions/checkout@v2
+      # - name: Setup Terraform
+        # uses: hashicorp/setup-terraform@v1
+        # with:
+          # cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
+      # - name: Terraform Format
+        # id: fmt
+        # run: terraform fmt -check
+      # - name: Terraform Init
+        # id: init
+        # run: terraform init
+      # - name: Terraform set deploy version variable
+        # run: |
+          # curl \
+            # --header "Authorization: Bearer ${{ secrets.TF_API_TOKEN }}" \
+            # --header "Content-Type: application/vnd.api+json" \
+            # --request PATCH \
+            # --data '{
+                      # "data": {
+                        # "id":"${{ secrets.TF_APP_VERSION_VAR_ID }}",
+                        # "type":"vars",
+                        # "attributes": {
+                          # "key":"app_version",
+                          # "value":"${{ github.sha }}"
+                        # }
+                      # }
+                    # }' \
+            # https://app.terraform.io/api/v2/vars/${{ secrets.TF_APP_VERSION_VAR_ID }}
+      # - name: Terraform Plan
+        # id: plan
+        # run: terraform plan -no-color
+      # - name: Terraform Apply
+        # run: terraform apply -auto-approve

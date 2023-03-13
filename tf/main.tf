@@ -50,7 +50,7 @@ resource "google_cloud_run_service" "gcr_service" {
   template {
     spec {
       containers {
-        image = format("gcr.io/%s/test-app:%s", var.project_id, var.app_version)
+        image = format("gcr.io/%s/name-gen:%s", var.project_id, var.app_version)
         resources {
           limits = {
             cpu    = "1000m"
@@ -67,7 +67,7 @@ resource "google_cloud_run_service" "gcr_service" {
         # Limit scale up to prevent any cost blow outs!
         "autoscaling.knative.dev/maxScale" = var.auto_scale
         # all egress from the service should go through the VPC Connector
-        "run.googleapis.com/vpc-access-egress" = "all-traffic"
+        #"run.googleapis.com/vpc-access-egress" = "all-traffic"
       }
     }
   }
@@ -75,3 +75,41 @@ resource "google_cloud_run_service" "gcr_service" {
 
 
 }
+
+// fastapi app 
+/*
+resource "google_cloud_run_service" "fast-name" {
+  name     = "fastapi-name"
+  #count    = var.cloud_run ? 1 : 0
+  
+  location = var.location
+
+  template {
+    spec {
+      containers {
+        image = format("gcr.io/%s/fast-name-gen:%s", var.project_id, var.app_version)
+        resources {
+          limits = {
+            cpu    = "1000m"
+            memory = "512M"
+          }
+        }
+      }
+      # the service uses this SA to call other Google Cloud APIs
+      # service_account_name = myservice_runtime_sa
+    }
+
+    metadata {
+      annotations = {
+        # Limit scale up to prevent any cost blow outs!
+        "autoscaling.knative.dev/maxScale" = var.auto_scale
+        # all egress from the service should go through the VPC Connector
+        #"run.googleapis.com/vpc-access-egress" = "all-traffic"
+      }
+    }
+  }
+  autogenerate_revision_name = true
+
+
+}
+*/

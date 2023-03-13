@@ -1,13 +1,13 @@
 import streamlit as st 
 import pandas as pd
 import markovify
+import datasets
 
 
 # create our model - will move this to something else later 
 def generate_name(gender):
-    df = pd.read_table("/Users/jabras/Downloads/names/yob2015.txt", header=None, sep = ",")
-
-    df = df.rename(columns = {df.columns[0]: "Names", df.columns[1]: "Sex", df.columns[2]: "Count"})
+    dataset = datasets.load_dataset('jbrazzy/baby_names', split='train')
+    df = dataset.to_pandas()
 
 
 #    take out first column where second column is M 
