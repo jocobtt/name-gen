@@ -16,8 +16,6 @@ jobs:
           image_name: name-gen
           image_tag: latest #name-gen-${{ github.sha }}, ${{ github.sha }}
           dockerfile: ./app/Dockerfile
-          context: ./docker
-          target: build
     
   # fastapi-build:
     # name: fastapi

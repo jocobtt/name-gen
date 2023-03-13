@@ -19,6 +19,8 @@ https://pytorch.org/tutorials/intermediate/char_rnn_generation_tutorial.html
 
 https://www.kaggle.com/code/gokulkarthik/baby-name-generator-using-lstm-in-pytorch/notebook
 
+https://www.pluralsight.com/tech-blog/nickname-generation-with-recurrent-neural-networks-with-pytorch/
+
 See if we can't also try using bloom for this 
 
 
