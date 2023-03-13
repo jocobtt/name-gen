@@ -21,6 +21,8 @@ https://www.kaggle.com/code/gokulkarthik/baby-name-generator-using-lstm-in-pytor
 
 https://www.pluralsight.com/tech-blog/nickname-generation-with-recurrent-neural-networks-with-pytorch/
 
+
+
 See if we can't also try using bloom for this 
 
 
