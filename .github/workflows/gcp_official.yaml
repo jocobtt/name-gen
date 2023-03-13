@@ -10,7 +10,7 @@ jobs:
         uses: RafikFarhad/push-to-gcr-github-action@v5-beta
         # uses: RafikFarhad/push-to-gcr-github-action@v5-beta # <- use this on your workflow
         with:
-          gcloud_service_key: "${{ secrets.JSON_GCLOUD_SERVICE_ACCOUNT_JSON }}"
+          gcloud_service_key: "${{ secrets.GCR_KEY }}"
           registry: gcr.io
           project_id: seventh-history-374820
           image_name: name-gen
