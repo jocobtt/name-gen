@@ -61,7 +61,7 @@ if __name__ == "__main__":
     print(use_bloom(problem, template, prompt))
 
 def gen_2(gender):
-    from transfomers import pipeline, AutoTokenizer, BloomModel, GenerationConfig
+    from transformers import pipeline, AutoTokenizer, BloomModel, GenerationConfig
     from datasets import load_dataset
     import torch 
     tokenizer = AutoTokenizer.from_pretrained("bigscience/bloom-1b1")
