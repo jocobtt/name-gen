@@ -8,7 +8,6 @@ RUN mkdir /work
 WORKDIR /work
 COPY requirements.txt requirements.txt
 COPY main_page.py main_page.py
-COPY multiapp.py multiapp.py
 COPY ./pages .
 
 RUN pip3 install -r requirements.txt
