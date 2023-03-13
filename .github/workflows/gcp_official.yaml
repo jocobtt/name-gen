@@ -7,7 +7,7 @@ jobs:
     steps:
       - uses: actions/checkout@v3
       - name: Building and pushing the image
-        uses: ./
+        uses: RafikFarhad/push-to-gcr-github-action@v5-beta
         # uses: RafikFarhad/push-to-gcr-github-action@v5-beta # <- use this on your workflow
         with:
           gcloud_service_key: "${{ secrets.JSON_GCLOUD_SERVICE_ACCOUNT_JSON }}"
