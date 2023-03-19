@@ -3,10 +3,7 @@
         <div className="max-w-sm">
           <p className="text-center text-xs">
             <i>
-              ChatBOM is not affiliated with nor reflects the views of
-              the Church of Jesus Christ of Latter-day Saints. AI chatbots are
-              highly random and are prone to mistakes and misuse. It is also not
-              sentient, we promise.
+              This app was built using ML. Use at your own risk.
             </i>
           </p>
           <div className="mt-2 flex justify-center text-center">
@@ -26,6 +23,12 @@
         </div>
       </footer>
 </template>
+
+<script>
+export default {
+    name: "Footer",
+};
+</script>
 
 <style scoped>
 .footer {
