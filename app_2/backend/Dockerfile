@@ -9,10 +9,12 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 EXPOSE 8080
-RUN mkdir /work
+RUN mkdir -p /work/train
 WORKDIR /work
 COPY requirements.txt requirements.txt
-COPY backend/app.py app.py
+COPY src/app.py app.py
+COPY src/train/female_model.pkl /train/female_model.pkl
+COPY src/train/male_model.pkl /train/male_model.pkl
 
 RUN pip install --upgrade pip
 RUN pip3 install -r requirements.txt

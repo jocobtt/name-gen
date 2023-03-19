@@ -6,3 +6,4 @@
 *.csv
 *.env
 .terraform*
+*.terraform.lock.hcl
