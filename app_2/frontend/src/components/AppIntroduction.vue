@@ -18,12 +18,8 @@
 </template>
 
 <script>
-import IconBaby from '@/components/icons/baby.vue';
 export default {
   name: 'AppIntroduction',
-  components: {
-    IconBaby,
-  },
 };
 </script>
 

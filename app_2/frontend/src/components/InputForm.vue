@@ -19,8 +19,8 @@
 </template>
 
 <script>
-import ResultDisplay from "@/components/ResultDisplay.vue";
-import names from "@/assets/sample-name.json";
+import ResultDisplay from "./components/ResultDisplay.vue";
+import names from "./assets/sample-name.json";
 
 export default {
   name: "InputForm",
