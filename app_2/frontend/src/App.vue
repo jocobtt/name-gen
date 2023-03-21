@@ -2,7 +2,9 @@
   <div id="app">
   <h1>👶 Baby Name Generator</h1>
   <input v-model="message" placeholder="Enter the gender of the baby" />
-  <button @click="printHello"></button>
+  <div class= "buttons">
+    <button @click="printHello" >Generate Name</button>
+  </div>
   <div v-if= "showName">
     <p> Your message is: {{ message }} </p>    
   </div>
@@ -26,6 +28,7 @@ export default {
     },
   }
   }
+};
 };
 </script>
 

@@ -33,7 +33,7 @@ origins = [
 def home():
     return "Welcome to baby name generator!"
 
-@app.post("/random_generator")
+@app.post("/random_generator") # what input do I need? This will be a post request then huh? 
 async def random_gen(gender: str):
     name = generate_name(gender)
     return {"name": name}
