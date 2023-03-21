@@ -1,52 +1,93 @@
 import pandas as pd 
-import numpy as np 
-import tensorflow as tf 
-import time 
-import datasets
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import Dense
-from tensorflow.keras.layers import LSTM
-from tensorflow.keras.optimizers import RMSprop
-from tensorflow.keras.layers import Embedding
-import numpy as np 
-import spacey
-import random
-import os 
+import mlflow 
+import os
+import torch 
+import torch.nn as nn
+import torch.utils.data
+from torch.optim import Adam, lr_scheduler
 
+import torch.nn.functional as F
+import lightning as L
+import pytorch_lightning as pl 
+from pytorch_lightning import Trainer, loggers 
+from pytorch_lightning.callbacks import ModelCheckpoint
+from datasets import load_dataset
+import onnx
 
-# name dataset load - from huggingface datasets
-dataset = datasets.load_dataset('jbrazzy/baby_names', split='train')
-# convert to pandas 
-df = dataset.to_pandas()
+# set our logger for our model - we will use mlflow 
+logger = loggers.MLFlowLogger(experiment_name='lstm_gen', tracking_uri='http://localhost:5000')
 
-# create embeddings for names to be handled by our model - in spacey
-def create_embeddings(df):
+# step 1 - load data
+def load_data():
+    train_data = load_dataset('jbrazzy/baby_names', split='train')
+    val_data = load_dataset('jbrazzy/baby_names', split='test')
+    # do we need to embed our data at all?
+    return train_data, val_data
+
+class RNN(L.LightningModule):
+    def __init__(self, input_size, hidden_size, embedding_size, n_categories, n_layers, output_size, p):
+        super().__init__()
+        self.criterion = nn.CrossEntropyLoss()
+
+        self.n_layers = n_layers
+        self.hidden_size = hidden_size
+
+        self.embedding = nn.Embedding(input_size+n_categories, embedding_size)
+        self.lstm = nn.LSTM(embedding_size, hidden_size, n_layers, dropout=p)
+        self.out_fc = nn.Linear(hidden_size, output_size)
+
+        self.dropout = nn.Dropout(p)
+
+    def forward(self, batch_of_category, batch_of_letter, hidden, cell):
+        # letter level oporations 
+        embedding = self.dropout(self.embedding(batch_of_letter))
+        category_plus_letter = torch.cat((batch_of_category, embedding), 1)        
+
+        # sequence length = 1
+        category_plus_letter = category_plus_letter.unsqueeze(1)
+        out, (hidden, cell) = self.lstm(category_plus_letter, (hidden, cell))
+        out = self.out_fc(out)
+        out = self.squeeze(1)
+        return out, (hidden, cell)
     
+    def configure_optimizers(self):
+        optimizer = Adam(self.parameters(), self.lr)
+        scheduler = lr_scheduler.StepLR(optimizer, step_size = 7, gamma=0.1)
+        return [optimizer], [scheduler]
+    
+    def training_step(self, batch, batch_idx):
+        item_dict = batch 
+        loss = 0
+        batch_of_category = item_dict['category_tensors']
 
-def define_model(latent_dim, maxlen, num_chars, dropout_rate, learning_rate, command):
-    # define our model 
-    model = Sequential()
-    model.add(Embedding(latent_dim, input_shape=(maxlen, num_chars)))
-    model.add(LSTM(latent_dim, input_shape=(maxlen, num_chars),
-        recurrent_dropout = dropout_rate))
-    model.add(Dense(num_chars, activation='softmax'))
+        hidden, cell = torch.zeros(self.n_layers, 1, self.hidden_size).to(self.device)
 
-    optimizer = RMSprop(lr=learning_rate)
-    model.compile(loss='categorical_crossentropy', optimizer=optimizer)
+        # loop over letters 
+        for i in range(item_dict['letter_tensors'].size(1)):
+            batch_of_letter = item_dict['letter_tensors'][:, i]
+            output, (hidden, cell) = self(batch_of_category, batch_of_letter, hidden, cell)
+            loss += self.criterion(output, item_dict['target_tensors'][:, i])
+        loss = loss/(i+1)
+        mlflow_logs = {'train_loss': loss}
+        return {'loss': loss, 'log': mlflow_logs}
+    
+    def init_hidden(self, batch_size):
+        hidden = torch.zeros(self.n_layers, batch_size, self.hidden_size)
+        cell = torch.zeros(self.n_layers, batch_size, self.hidden_size)
+        return hidden, cell
+# step 3 - train 
+RNN = RNN(input_size = ds.n_tokens, hidden_size = 256, embedding_size = 128, 
+          n_layers = 2, n_categories = ds.n_categories, output_size = ds.n_tokens, p = 0.3)
+trainer = L.Trainer(max_epochs = 3, logger = logger, early_stop_callback = False, checkpoint_callback= False,) # can add our args inside here for max_epochs etc. 
+trainer.fit(RNN, data.DataLoader(train_data), data.DataLoader(val_data))
 
-    model.summary()
-
-    # now fit the model and save it 
-    if command == "load_model":
-        model.load_weights(model_path)
-    else:
-        history = model.fit(x, y, batch_size=batch_size, epochs=epochs)
-        model.save_weights(model_path)
-
-    if command == "store_model":
-        model.save(model_path)
-    return [model_path, model]
-
+# save our model to onnx
+with tempfile.NamedTemporaryFile() as tmpfile:
+    input_sample = torch.randn(1, 1, 1)
+    torch.onnx.export(RNN, torch.randn(1, 1, 1), tmpfile.name)
+    onnx_model = onnx.load(tmpfile.name, input_sample, export_params=True)
+    os.path.isfile(tmpfile.name)
 # https://pytorch.org/tutorials/intermediate/char_rnn_generation_tutorial.html
 # https://github.com/smirzaei/pytorch-generating-names-rnn
 #https://www.kaggle.com/code/aswin0821/generating-names-using-character-level-rnn
+# https://tugot17.github.io/data-science-blog/rnn/tutorial/2020/09/30/Character-level-text-generation-with-RNNs.html

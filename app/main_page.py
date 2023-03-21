@@ -19,9 +19,9 @@ st.markdown(
 st.subheader("Data Sources")
 st.markdown(
         """
-        - [Social Security Administration](https://www.ssa.gov/oact/babynames/limits.html)
-        - [Kaggle](https://www.kaggle.com/kaggle/us-baby-names)
-
+        I used this data source [Social Security Administration](https://www.ssa.gov/oact/babynames/limits.html).
+        And then did a little bit of cleaning up to get into it's current state. Namely adding column values and combining the data from the different years spanning back to 1980.
+        After that I pushed the data to huggingface dataset library [here](https://huggingface.co/jbrazzy/baby_names).
     """
 )
 
@@ -29,10 +29,10 @@ st.subheader("What is in this app?")
 st.markdown(
         """
         - visualizations of popularity of names
-        - name generatation using RNNs
+        - random name generation using markov chains
+        - name generatation using a custom trained RNN
         - name generation using BERT
         - MLFlow tracking of model performance
-
         """
 )
 
