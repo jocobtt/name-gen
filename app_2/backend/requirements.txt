@@ -8,5 +8,6 @@ fastapi-pagination
 
 # for our model 
 markovify
-#mlflow
+mlem
+mlflow
 
