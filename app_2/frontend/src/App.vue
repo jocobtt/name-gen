@@ -25,6 +25,7 @@ export default {
         this.message = "Mary";
     },
   }
+  }
 };
 </script>
 
