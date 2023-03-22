@@ -1,13 +1,13 @@
 <template>
   <div id="app">
-  <h1>👶 Baby Name Generator</h1>
-  <input v-model="message" placeholder="Enter the gender of the baby" />
-  <div class= "buttons">
-    <button @click="printHello" >Generate Name</button>
-  </div>
-  <div v-if= "showName">
-    <p> Your message is: {{ message }} </p>    
-  </div>
+    <h1>👶 Baby Name Generator</h1>
+    <input v-model="inputValue" placeholder="Enter the gender of the baby" />
+    <div class="buttons">
+      <button @click="printHello">Generate Name</button>
+    </div>
+    <div v-if="message">
+      <p> Your generated name is: {{ message }} </p>
+    </div>
   </div>
 </template>
 
@@ -25,10 +25,9 @@ export default {
         this.message = "Tom";
       } else if (this.inputValue === "girl") {
         this.message = "Mary";
+      }
     },
-  }
-  }
-};
+  },
 };
 </script>
 

@@ -8,7 +8,7 @@ RUN apt-get update && \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-EXPOSE 8080
+EXPOSE 8000
 RUN mkdir -p /work/train
 WORKDIR /work
 COPY requirements.txt requirements.txt

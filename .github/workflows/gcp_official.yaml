@@ -32,7 +32,7 @@ jobs:
           image_name: name-gen-api
           image_tag: latest #name-gen-${{ github.sha }}, ${{ github.sha }}
           dockerfile: ./app_2/backend/Dockerfile
-          # context: ./docker
+          context: ./app_2/backend
           # target: build
   
   #deploy:
