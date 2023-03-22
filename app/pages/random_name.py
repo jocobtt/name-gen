@@ -1,27 +1,28 @@
 import streamlit as st 
 import pandas as pd
 import markovify
-import datasets
-
+import pickle
 
 # create our model - will move this to something else later 
 def generate_name(gender):
-    dataset = datasets.load_dataset('jbrazzy/baby_names', split='train')
-    df = dataset.to_pandas()
-
+    #import markovify
 
 #    take out first column where second column is M 
-    male_names = df[df["Sex"] == "M"]
-    female_names = df[df["Sex"] == "F"]
     if gender == "female":
-        model = markovify.Text(female_names.Names.tolist(), state_size=2)
+        # load pickle file
+        model = load_model("./img/female_model.pkl")
         return model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
     else:
-        model = markovify.Text(male_names.Names.tolist(), state_size=2)
+        # load pickle file
+        model = load_model("./img/male_model.pkl")
         return model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
 
+def load_model(model_name):
+    with open(model_name, 'rb') as f:
+        model = pickle.load(f)
+    return model
 
-st.title("Generate a Utah Worthy Name: ")
+st.title("Generate a Random Name: ")
 
 # Get user input for gender
 gender = st.selectbox("Select a gender", ["male", "female"])

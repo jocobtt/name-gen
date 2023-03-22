@@ -51,8 +51,9 @@ resource "google_cloud_run_service" "gcr_service" {
     spec {
       containers {
         image = format("gcr.io/%s/name-gen:%s", var.project_id, var.app_version)
-        tcp_socket {
-          port = 8501
+        
+        ports {
+          container_port = 8000
         }
         resources {
           limits = {
@@ -75,15 +76,11 @@ resource "google_cloud_run_service" "gcr_service" {
     }
   }
   autogenerate_revision_name = true
-
-
 }
 
 // fastapi app 
-
 resource "google_cloud_run_service" "fast-name" {
   name     = "fastapi-name"
-  #count    = var.cloud_run ? 1 : 0
   
   location = var.location
 
@@ -91,8 +88,8 @@ resource "google_cloud_run_service" "fast-name" {
     spec {
       containers {
         image = format("gcr.io/%s/fast-name-gen:%s", var.project_id, var.app_version)
-        tcp_socket {
-          port = 8000
+        ports {
+          container_port = 8000
         }
         resources {
           limits = {
@@ -115,6 +112,4 @@ resource "google_cloud_run_service" "fast-name" {
     }
   }
   autogenerate_revision_name = true
-
-
 }
