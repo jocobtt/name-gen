@@ -24,22 +24,22 @@ provider "google-beta" {
 }
 
 # create a service account to attribute to the bucket 
-resource "google_service_account" "gcs_sa" {
-  account_id   = "gcs-sa"
-  display_name = "GCS SA"
-}
+# resource "google_service_account" "gcs_sa" {
+#   account_id   = "gcs-sa"
+#   display_name = "GCS SA"
+# }
 
 
-# create cloud storage bucket for storing the model states and other artifacts
-resource "google_storage_bucket" "gcs_bucket" {
-  name          = "bby-gcr-namez-bucket"
-  location      = var.location
-  storage_class = "REGIONAL" # what other options do I have? 
-  # secure the bucket 
-  uniform_bucket_level_access = true
-  service_account_email       = google_service_account.gcs_sa.email
+# # create cloud storage bucket for storing the model states and other artifacts
+# resource "google_storage_bucket" "gcs_bucket" {
+#   name          = "bby-gcr-namez-bucket"
+#   location      = var.location
+#   storage_class = "REGIONAL" # what other options do I have? 
+#   # secure the bucket 
+#   uniform_bucket_level_access = true
+#   service_account_email       = google_service_account.gcs_sa.email
   
-}
+# }
 
 resource "google_cloud_run_service" "gcr_service" {
   name     = "mygcrservice"
@@ -53,7 +53,8 @@ resource "google_cloud_run_service" "gcr_service" {
         image = format("gcr.io/%s/name-gen:%s", var.project_id, var.app_version)
         
         ports {
-          container_port = 8000
+          name = "http1"
+          container_port = 8501
         }
         resources {
           limits = {
@@ -87,9 +88,10 @@ resource "google_cloud_run_service" "fast-name" {
   template {
     spec {
       containers {
-        image = format("gcr.io/%s/fast-name-gen:%s", var.project_id, var.app_version)
+        image = format("gcr.io/%s/name-gen-api:%s", var.project_id, var.app_version)
         ports {
-          container_port = 8000
+          name = "http1"
+          container_port = 8000 // port is still giving me issues.. 
         }
         resources {
           limits = {

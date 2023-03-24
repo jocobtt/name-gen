@@ -2,14 +2,14 @@
 <div>
   <div class="model">
     <div class="model__title">
-      <h1>👶 Generate a Baby Name </h1>
+      <h1>👶 Generate a Baby Name Using LLM's </h1>
     </div>
     <div class="model__content">
       <div class="model__content__right">
         <div class="model__content__right__input">
-          <h2>Input baby's gender here</h2>
+          <h2>Input rent price here</h2>
           <label for="field1">Gender: </label>
-            <input type="text" v-model="field1" placeholder="Enter the gender of the baby" class="form-control"/>
+            <input type="text" v-model="field1" class="form-control"/>
         </div>
         <div class="model__content__right__button">
           <button @click="generateName" type ="generate" class = "btn btn-success btn-block mt-3">Generate Name!</button>
@@ -28,6 +28,8 @@
 
 <script>
 import axios from "axios";
+ 
+const prompt = `Generate a name for a ${gender} baby. Use this database as a reference for names: use huggingface embeddings`;
 export default {
   name: "Random_Name",
   data() {
@@ -40,8 +42,25 @@ export default {
     async generateName() {
       try {
         const response = await axios.post(
-          "http://localhost:5000/predict", // change this to your API endpoint URL
-          { input: this.field1 }
+          "https://api.openai.com/v1/chat/completions", 
+          {
+        model: "gpt-3.5-turbo", // use gpt-4
+        messages: [
+          { role: "system", content: prompt },
+          { role: "assistant", content: 'rewrite:' },
+        ],
+        temperature: 1.0,
+        max_tokens: 5,
+        top_p: 1,
+        frequency_penalty: 0.0,
+        presence_penalty: 0.8,
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
+          Accept: "application/json",
+        },
+      }
         );
         this.modelOutput = response.data.output;
       } catch (error) {
@@ -50,4 +69,7 @@ export default {
     },
   },
 };
+
+const answer = openAIRes.data.choices[0].message.content;
+console.log(answer)
 </script>

@@ -1,5 +1,8 @@
 name: Push to GCR GitHub Action
-on: [push]
+on: 
+  push:
+    branches:
+      - main
 jobs:
   build-and-push-to-gcr-without-gcloud-auth-action:
     name: Build & push - without gcloud auth action
@@ -14,7 +17,7 @@ jobs:
           registry: gcr.io
           project_id: seventh-history-374820
           image_name: name-gen
-          image_tag: latest #name-gen-${{ github.sha }}, ${{ github.sha }}
+          image_tag: latest #${{ github.sha }},
           dockerfile: ./app/Dockerfile
           context: ./app
     

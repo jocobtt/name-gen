@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel, BaseSettings
 import uvicorn
 import pickle
+from typing import Dict, Optional
 
 #class Settings(BaseSettings):
 #    rnn_model_path: str = 'app/models/ml/model.h5'
@@ -11,14 +12,14 @@ import pickle
 #    characters = []
 
 class TextRequest(BaseModel):
-    text: str
+    gender: Optional[str] 
 
 #settings = Settings()
 app = FastAPI()
 
 origins = [
     "http://localhost",
-    "http://localhost:8080",
+    "http://localhost:8000",
 ]
 
 #app.add_middleware(
@@ -33,10 +34,17 @@ origins = [
 def home():
     return "Welcome to baby name generator!"
 
-@app.post("/random_generator") # what input do I need? This will be a post request then huh? 
-async def random_gen(gender: str):
+@app.post("/random_generator") 
+async def random_gen(data: TextRequest):
+    gender = data.gender
     name = generate_name(gender)
     return {"name": name}
+
+#@app.post("/rnn_generator")
+#async def rnn_gen(data: TextRequest):
+#    gender = data.gender
+#    name = generate_name(gender)
+#    return {"name": name}
 
 
 # mlops side of things - how model has been doing over time.. 
@@ -48,11 +56,13 @@ def generate_name(gender):
     if gender == "female":
         # load pickle file
         model = load_model("./train/female_model.pkl")
-        return model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
+        names = sorted([model.make_short_sentence(max_chars=25, test_output=False, tries = 100) for i in range(5)])
+        return names[:5]
     else:
         # load pickle file
         model = load_model("./train/male_model.pkl")
-        return model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
+        names = sorted([model.make_short_sentence(max_chars=25, test_output=False, tries = 100) for i in range(5)])
+        return names[:5]
 
 def load_model(model_name):
     with open(model_name, 'rb') as f:

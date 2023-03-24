@@ -8,8 +8,8 @@
       <div class="model__content__right">
         <div class="model__content__right__input">
           <h2>Input baby's gender here</h2>
-          <label for="field1">Gender: </label>
-            <input type="text" v-model="field1" class="form-control"/>
+          <label for="gender">Gender: </label>
+            <input type="text" v-model="gender" class="form-control"/>
         </div>
         <div class="model__content__right__button">
           <button @click="generateName" type ="generate" class = "btn btn-success btn-block mt-3">Generate Name!</button>
@@ -32,7 +32,7 @@ export default {
   name: "Random_Name",
   data() {
     return {
-      field1: "",
+      gender: "",
       modelOutput: "",
     };
   },
@@ -40,7 +40,7 @@ export default {
     async generateName() {
       try {
         const response = await axios.post(
-          "http://localhost:5000/random", // change this to your API endpoint URL
+          "http://localhost:5000/random_generator", // change this to your API endpoint URL
           { input: this.field1 }
         );
         this.modelOutput = response.data.output;
