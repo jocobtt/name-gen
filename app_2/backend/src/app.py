@@ -51,8 +51,6 @@ async def random_gen(data: TextRequest):
 
 def generate_name(gender):
     #import markovify
-
-#    take out first column where second column is M 
     if gender == "female":
         # load pickle file
         model = load_model("./train/female_model.pkl")

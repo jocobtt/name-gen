@@ -24,12 +24,17 @@
     </div>
   </div>
 </div>
+<Footer />
 </template>
 
 <script>
+import Footer from "../components/AppFooter.vue";
 import axios from "axios";
 export default {
   name: "Random_Name",
+  components: {
+    Footer,
+  },
   data() {
     return {
       gender: "",

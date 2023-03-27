@@ -24,14 +24,19 @@
     </div>
   </div>
 </div>
+<Footer />
 </template>
 
 <script>
 import axios from "axios";
- 
+import Footer from "../components/AppFooter.vue";
+
 const prompt = `Generate a name for a ${gender} baby. Use this database as a reference for names: use huggingface embeddings`;
 export default {
   name: "Random_Name",
+  components: {
+    Footer,
+  },
   data() {
     return {
       field1: "",
