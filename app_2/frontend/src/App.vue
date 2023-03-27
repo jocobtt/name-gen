@@ -1,7 +1,7 @@
 <template>
   <div id="app">
     <h1>👶 Baby Name Generator</h1>
-    <input v-model="inputValue" placeholder="Enter the gender of the baby" />
+    <input v-model="inputValue" placeholder="Enter gender of baby" />
     <div class="buttons">
       <button @click="printHello">Generate Name</button>
     </div>
@@ -9,10 +9,17 @@
       <p> Your generated name is: {{ message }} </p>
     </div>
   </div>
+  <Footer />
 </template>
 
 <script>
+import Footer from "./components/AppFooter.vue";
+//import RandomNameView from "./views/RandomNameView.vue";
 export default {
+  name: "App",
+  components: {
+    Footer,
+  },
   data() {
     return {
       inputValue: "",

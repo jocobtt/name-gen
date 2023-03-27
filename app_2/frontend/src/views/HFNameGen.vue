@@ -24,16 +24,21 @@
     </div>
   </div>
 </div>
+<Footer />
 </template>
 
 <script>
-import axios from "axios";
+//import axios from "axios";
+import Footer from "../components/AppFooter.vue";
 import { HfInference } from "@huggingface/inference";
 import doenv from "dotenv";
 doenv.config();
 const hf = new HfInference(process.env.HF_API_KEY);
 export default {
   name: "Random_Name",
+  components: {
+    Footer,
+  },
   data() {
     return {
       gender: "",

@@ -17,6 +17,7 @@
     "@huggingface/hub": "^0.2.0",
     "@huggingface/inference": "^1.6.0",
     "dotenv": "^16.0.3",
+    "nuxt": "^3.3.2",
     "vue": "^3.2.45"
   },
   "devDependencies": {

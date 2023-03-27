@@ -1,5 +1,7 @@
-import streamlit as st 
+
 from transformers import pipeline, AutoTokenizer, AutoModelWithLMHead
+import torch
+from transformers import BloomModel, GenerationConfig
 import torch
 import os
 import datasets
@@ -24,14 +26,6 @@ def convert(gender):
 #    result = model(text, repetition_penalty = 2.0, max_length=200, num_beams = 2, num_beam_groups = 2, top_k=1, temperature=0.9, diversity_penalty = 0.9)
 #    result = model(text, repetition_penalty = 2.0, max_length=200, num_beams = 2, num_beam_groups = 2, top_k=1, temperature=0.9, diversity_penalty = 0.9)
 #    return result[0]['generated_text']
-
-
-st.title("Bloom: Input the following fields to generate a name")
-text = st.text_input("Enter gender of baby:")
-real_text = "generate a name for a baby" + text  
-if st.button("Generate a name"):
-    result = convert(text)
-    st.success(result)
 
 def use_bloom(problem, template, prompt, model= "bigscience/bloom-1b1"):
     API_URL=f"https://api-inference.huggingface.co/models/{model}"

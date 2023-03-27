@@ -1,9 +1,9 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import HomeView from '@/views/HomeView.vue';
-import DashboardView from '@/views/DashboardView.vue';
+// import DashboardView from '@/views/DashboardView.vue';
 import AboutView from '@/views/AboutView.vue';
-import RandomNameView from '@/views/RandomNameView.vue';
-import GeneratedNameView from '@/views/GeneratedNameView.vue';
+// import RandomNameView from '@/views/RandomNameView.vue';
+// import GeneratedNameView from '@/views/GeneratedNameView.vue';
 import NotFound from '@/views/NotFound.vue';
 import store from '@/store'; // NEW
 
@@ -30,25 +30,25 @@ const routes = [
       title: 'About'
     }
   },
-  {
-    path: '/randomname',
-    name: 'RandomName',
-    component: RandomNameView,
-    meta: { requiresAuth: true,
-      title: 'Random Name'},
-  },
-  {
-    path: "/generatedName",
-    name: "GeneratedName",
-    component: GeneratedNameView,
-    meta: { requiresAuth: true, title: 'Generated Name' },
-  },
-  {
-    path: '/dashboard',
-    name: 'Dashboard',
-    component: DashboardView,
-    meta: { requiresAuth: true, title: 'Dashboard' },
-  },
+  // {
+  //   path: '/randomname',
+  //   name: 'RandomName',
+  //   component: RandomNameView,
+  //   meta: { requiresAuth: true,
+  //     title: 'Random Name'},
+  // },
+  // {
+  //   path: "/generatedName",
+  //   name: "GeneratedName",
+  //   component: GeneratedNameView,
+  //   meta: { requiresAuth: true, title: 'Generated Name' },
+  // },
+  // {
+  //   path: '/dashboard',
+  //   name: 'Dashboard',
+  //   component: DashboardView,
+  //   meta: { requiresAuth: true, title: 'Dashboard' },
+  // },
   {
     path: '/:pathMatch(.*)*',
     name: 'NotFound',
