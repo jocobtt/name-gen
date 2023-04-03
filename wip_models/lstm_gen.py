@@ -21,6 +21,9 @@ logger = loggers.MLFlowLogger(experiment_name='lstm_gen', tracking_uri='http://l
 def load_data():
     train_data = load_dataset('jbrazzy/baby_names', split='train')
     val_data = load_dataset('jbrazzy/baby_names', split='test')
+    # only want to use the name column 
+    train_data = train_data['name']
+    val_data = val_data['name']
     # do we need to embed our data at all?
     return train_data, val_data
 
@@ -75,10 +78,12 @@ class RNN(L.LightningModule):
         hidden = torch.zeros(self.n_layers, batch_size, self.hidden_size)
         cell = torch.zeros(self.n_layers, batch_size, self.hidden_size)
         return hidden, cell
-# step 3 - train 
+    
+# step 3 - train
+dm = DataModule(1) 
 RNN = RNN(input_size = ds.n_tokens, hidden_size = 256, embedding_size = 128, 
           n_layers = 2, n_categories = ds.n_categories, output_size = ds.n_tokens, p = 0.3)
-trainer = L.Trainer(max_epochs = 3, logger = logger, early_stop_callback = False, checkpoint_callback= False,) # can add our args inside here for max_epochs etc. 
+trainer = L.Trainer(max_epochs = 3, logger = logger, gpu = 1, early_stop_callback = False, checkpoint_callback= False,) # can add our args inside here for max_epochs etc. 
 trainer.fit(RNN, data.DataLoader(train_data), data.DataLoader(val_data))
 
 # save our model to onnx
@@ -87,7 +92,39 @@ with tempfile.NamedTemporaryFile() as tmpfile:
     torch.onnx.export(RNN, torch.randn(1, 1, 1), tmpfile.name)
     onnx_model = onnx.load(tmpfile.name, input_sample, export_params=True)
     os.path.isfile(tmpfile.name)
+
+
+# step 4 - test
+max_length = 20
+
+def sample(category, start_letter, model):
+    with torch.no_grad():
+        category_tensor = ds.category_tensor(category)
+        input = torch.tensor(ds.stoi[start_letter]).unsqueeze(0)
+        hidden, cell = model.init_hidden(1)
+        output_name = start_letter
+
+        for i in range(max_length):
+            output, (hidden, cell) = model(category_tensor, input[0], hidden, cell)
+            topv, topi = output.topk(1)
+            topi = topi[0][0]
+            if topi == ds.stoi['EOS']:
+                break
+            else:
+                letter = itos[topi]
+                output_name += letter
+            input = torch.tensor(ds.stoi[letter]).unsqueeze(0) 
+
+        return output_name
+def samples(category, start_letters, model):
+    for start_letter in start_letters:
+        print(sample(category, start_letter, model))
+# step 5 - deploy
+
+
+
 # https://pytorch.org/tutorials/intermediate/char_rnn_generation_tutorial.html
 # https://github.com/smirzaei/pytorch-generating-names-rnn
 #https://www.kaggle.com/code/aswin0821/generating-names-using-character-level-rnn
 # https://tugot17.github.io/data-science-blog/rnn/tutorial/2020/09/30/Character-level-text-generation-with-RNNs.html
+# https://www.youtube.com/watch?v=WujVlF_6h5A&ab_channel=AladdinPersson

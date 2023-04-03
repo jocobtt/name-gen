@@ -1,26 +1,43 @@
 <template>
-  <section>
-    <p>This site is built with FastAPI and Vue.</p>
-
-    <div v-if="isLoggedIn" id="logout">
-      <p id="logout">Click <a href="/dashboard">here</a> to view all notes.</p>
+  <div id="home-page">
+    <h1>👶 Baby Name Generator</h1>
+    <div id="main-part">
+      <p> This App showcases a few different ways to generate potential names for a baby. Try it out in the different pages we have available and please give any feedback you have, if any!</p>
+      <br />
+      <p> The first model is a randomly generated name using a Large Language Model! If you want to learn more go to the about page.</p>
+      <!-- change this to instead be a directory of sorts and intro -->
     </div>
-    <p v-else>
-      <span><a href="/register">Register</a></span>
-      <span> or </span>
-      <span><a href="/login">Log In</a></span>
-    </p>
-  </section>
+  </div>
 </template>
 
 <script>
-import { defineComponent } from 'vue';
-export default defineComponent({
-  name: 'HomeView',
-  computed : {
-    isLoggedIn: function() {
-      return this.$store.getters.isAuthenticated;
-    }
-  },
-});
+export default {
+  name: "HomeView",
+};
 </script>
+
+<style>
+#app {
+  font-family: Avenir, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-align: center;
+  color: #2c3e50;
+  max-width: 720px;
+  margin: 100px auto;
+  padding: 0 20px;
+}
+svg {
+  /* important for responsiveness */
+  display: block;
+  fill: none;
+  stroke: none;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  background: #eee;
+}
+.buttons {
+  margin-top: 2rem;
+}
+</style>

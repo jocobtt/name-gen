@@ -1,7 +1,11 @@
+# create our model - will move this to something else later 
 import streamlit as st 
-import pandas as pd
 import markovify
 import pickle
+import os
+
+current_directory = os.getcwd()
+print(f"Current working directory: {current_directory}")
 
 # create our model - will move this to something else later 
 def generate_name(gender):
@@ -10,11 +14,11 @@ def generate_name(gender):
 #    take out first column where second column is M 
     if gender == "female":
         # load pickle file
-        model = load_model("./img/female_model.pkl")
+        model = load_model("./pages/female_model.pkl")
         return model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
     else:
         # load pickle file
-        model = load_model("./img/male_model.pkl")
+        model = load_model("./pages/male_model.pkl")
         return model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
 
 def load_model(model_name):

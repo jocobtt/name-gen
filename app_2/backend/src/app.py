@@ -34,11 +34,18 @@ origins = [
 def home():
     return "Welcome to baby name generator!"
 
-@app.post("/random_generator") 
+@app.post("/random_generator_5") 
+async def random_five_gen(data: TextRequest):
+    gender = data.gender
+    name = generate_name_5(gender)
+    return {"name": name}
+
+@app.post("/random_generator")
 async def random_gen(data: TextRequest):
     gender = data.gender
     name = generate_name(gender)
     return {"name": name}
+
 
 #@app.post("/rnn_generator")
 #async def rnn_gen(data: TextRequest):
@@ -49,7 +56,7 @@ async def random_gen(data: TextRequest):
 
 # mlops side of things - how model has been doing over time.. 
 
-def generate_name(gender):
+def generate_name_5(gender):
     #import markovify
     if gender == "female":
         # load pickle file
@@ -61,6 +68,19 @@ def generate_name(gender):
         model = load_model("./train/male_model.pkl")
         names = sorted([model.make_short_sentence(max_chars=25, test_output=False, tries = 100) for i in range(5)])
         return names[:5]
+
+def generate_name(gender):
+    #import markovify
+    if gender == "female":
+        # load pickle file
+        model = load_model("./train/female_model.pkl")
+        name = sorted(model.make_short_sentence(max_chars=25, test_output=False, tries = 100))
+        return name
+    else:
+        # load pickle file
+        model = load_model("./train/male_model.pkl")
+        name = sorted(model.make_short_sentence(max_chars=25, test_output=False, tries = 100))
+        return name
 
 def load_model(model_name):
     with open(model_name, 'rb') as f:
