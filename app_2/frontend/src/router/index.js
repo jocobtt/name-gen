@@ -1,23 +1,12 @@
-import { createRouter, createWebHistory } from 'vue-router'
-import HomeView from '@/views/HomeView.vue';
-// import DashboardView from '@/views/DashboardView.vue';
-import AboutView from '@/views/AboutView.vue';
-// import RandomNameView from '@/views/RandomNameView.vue';
-// import GeneratedNameView from '@/views/GeneratedNameView.vue';
-import NotFound from '@/views/NotFound.vue';
-import store from '@/store'; // NEW
-
+import { createRouter, createWebHistory } from 'vue-router';
 
 const routes = [
-  {
-    path: '/',
-    name: 'Home',
-    component: Home
+  { path: '/', redirect: '/home'
   },
   {
     path: '/home',
-    name: 'Home',
-    component: HomeView,
+    name: 'HomeView',
+    component: () => import('../views/HomeView.vue'),
     meta: {
       title: 'Home'
     }
@@ -25,34 +14,54 @@ const routes = [
   {
     path: '/about',
     name: 'About',
-    component: AboutView,
+    component: () => import('../views/AboutView.vue'),
     meta: {
       title: 'About'
     }
   },
+  {
+    path: '/llm',
+    name: 'LLMModel',
+    component: () => import('../views/LLMModel.vue'),
+    meta: {
+      title: 'LLMModel'
+    }
+  },
   // {
-  //   path: '/randomname',
-  //   name: 'RandomName',
-  //   component: RandomNameView,
-  //   meta: { requiresAuth: true,
-  //     title: 'Random Name'},
+  //   path: '/hf',
+  //   name: 'HFModel',
+  //   component: () => import('../views/HFNameGen.vue'),
+  //   meta: {
+  //     title: 'HFModel'
+  //   }
   // },
   // {
-  //   path: "/generatedName",
-  //   name: "GeneratedName",
-  //   component: GeneratedNameView,
-  //   meta: { requiresAuth: true, title: 'Generated Name' },
+  //   path: '/markov',
+  //   name: 'RandomNameView',
+  //   component: () => import('../views/RandomNameView.vue'),
+  //   meta: {
+  //     title: 'RandomNameView'
+  //   }
   // },
-  // {
-  //   path: '/dashboard',
-  //   name: 'Dashboard',
-  //   component: DashboardView,
-  //   meta: { requiresAuth: true, title: 'Dashboard' },
+    // {
+  //   path: '/rnn',
+  //   name: 'RnnModel',
+  //   component: () => import('../views/RnnModel.vue'),
+  //   meta: {
+  //     title: 'RnnModel'
+  //   }
+  // },
+    // {
+  //   path: '/surprise',
+  //   name: 'SurpriseModel',
+  //   component: () => import('../views/SurpriseModel.vue'),
+  //   meta: {
+  //     title: 'SupriseModel'
+  //   }
   // },
   {
     path: '/:pathMatch(.*)*',
-    name: 'NotFound',
-    component: NotFound,
+    component: () => import('../views/NotFound.vue'),
     meta: {
       title: '404'
     }
@@ -60,20 +69,8 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(process.env.BASE_URL),
+  history: createWebHistory(),
   routes,
-});
-
-router.beforeEach((to, _, next) => {
-  if (to.matched.some(record => record.meta.requiresAuth)) {
-    if (store.getters.isAuthenticated) {
-      next();
-      return;
-    }
-    next('/login');
-  } else {
-    next();
-  }
 });
 
 export default router;

@@ -6,19 +6,11 @@
         <router-link to="/" class="text-blue-500">Go back home</router-link>
         </div>
     </div>
-    <Footer />
 </template>
 
 
 <script>
-import Footer from "../components/AppFooter.vue";
 export default {
   name: "NotFound",
-  components: {
-    Footer,
-  },
 };
 </script>
-
-<style>
-</style>

@@ -1,43 +1,31 @@
 <template>
-<div>
   <div class="model">
-    <div class="model__title">
-      <h1>👶 Generate a Baby Name </h1>
-    </div>
-    <div class="model__content">
-      <div class="model__content__right">
-        <div class="model__content__right__input">
-          <h2>Input rent price here</h2>
-          <label for="field1">Gender: </label>
-            <input type="text" v-model="field1" class="form-control"/>
+      <h1>👶 Generate a Baby Name Using LLM's </h1>
+          <h2>Input gender here</h2>
+          <!-- <label for="gender">Gender: </label> -->
+            <input type="text" v-model="gender" class="form-control" placeholder="Enter gender of baby"/>
+        <div class="buttons">
+          <button @click="generateName">Generate Name!</button>
         </div>
-        <div class="model__content__right__button">
-          <button @click="generateName" type ="generate" class = "btn btn-success btn-block mt-3">Generate Name!</button>
         <div v-if="modelOutput">
-        <p>The top 5 generated baby names are: {{ modelOutput }}</p>
-    </div>
+          <p>The generated baby name is: {{ modelOutput }}</p>
         </div>
-        <div class="model__content__right__description">
+        <!-- <div class="model__content__right__description">
           <p>This model is a randomly generated name using Large Language Models!</p>
-        </div>
-      </div>
-    </div>
+        </div> -->
   </div>
-</div>
-<Footer />
 </template>
 
 <script>
-import Footer from "../components/AppFooter.vue";
 import axios from "axios";
+import dotenv from "dotenv";
+dotenv.config();
+
 export default {
-  name: "Random_Name",
-  components: {
-    Footer,
-  },
+  name: "RnnModel",
   data() {
     return {
-      field1: "",
+      gender: "",
       modelOutput: "",
     };
   },
@@ -56,3 +44,28 @@ export default {
   },
 };
 </script>
+
+<style>
+#app {
+  font-family: Avenir, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-align: center;
+  color: #2c3e50;
+  max-width: 720px;
+  margin: 100px auto;
+  padding: 0 20px;
+}
+svg {
+  /* important for responsiveness */
+  display: block;
+  fill: none;
+  stroke: none;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.buttons {
+  margin-top: 2rem;
+}
+</style>
