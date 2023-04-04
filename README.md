@@ -34,3 +34,12 @@ App dev side of things:
 https://testdriven.io/blog/developing-a-single-page-app-with-fastapi-and-vuejs/ **
 https://vuejsexamples.com/machine-learning-project-that-predicts-whether-an-email-is-spam-or-not/ **
 https://github.com/adam-kwiatkowski/spambase-ml/blob/master
+
+
+To do:
+- Styling - make it look good 
+- Reaction time and consistency of api responses 
+- improve prompts for llms & hf 
+- finish pytorch model 
+- visualize model performance 
+- include upvote button if you like the name & include way to create personal profiles? 

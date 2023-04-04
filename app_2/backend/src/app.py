@@ -46,7 +46,8 @@ async def random_gen(data: TextRequest):
     name = generate_name(gender)
     return {"name": name}
 
-
+# https://blog.logrocket.com/deploying-fastapi-applications-to-vercel/
+# https://github.com/marcorichetta/fastapi-vercel
 #@app.post("/rnn_generator")
 #async def rnn_gen(data: TextRequest):
 #    gender = data.gender
