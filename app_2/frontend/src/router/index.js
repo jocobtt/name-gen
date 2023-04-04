@@ -43,6 +43,14 @@ const routes = [
       title: 'HFModel'
     }
   },
+  {
+    path: '/contact',
+    name: 'Contact',
+    component: () => import('../views/ContactView.vue'),
+    meta: {
+      title: 'Contact'
+    }
+  },
   // {
   //   path: '/markov',
   //   name: 'RandomNameView',
