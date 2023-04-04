@@ -18,10 +18,7 @@
   
 <script>
 import axios from "axios";
-import dotenv from "dotenv";
-dotenv.config();
-  
-console.log("process.env.OPENAI_API_KEY:", process.env.VUE_APP_OPENAI_API_KEY)
+console.log("OPENAI_API_KEY:", import.meta.env.VITE_OPENAI_API_KEY)
 export default {
   name: "LLMModel",
   data() {
@@ -37,9 +34,10 @@ export default {
         const prompt = `You are the world's most creative and inspiring name creator for newly born babies. Generate a name for a ${this.gender} baby. Be as creative as possible. You can do this!`;
         const requestOptions = {
           model: "gpt-3.5-turbo", 
+          //prompt: prompt,
           messages: [
             { role: "system", content: prompt },
-            { role: "assistant", content: 'rewrite:' },
+            //{ role: "assistant", content: 'rewrite:' },
           ],
           temperature: 1.0,
           max_tokens: 50,
@@ -49,11 +47,11 @@ export default {
         };
         console.log("request options:", requestOptions);
         const response = await axios.post(
-          "http:localhost:5000/gpt3",
+          "https://api.openai.com/v1/chat/completions",
           requestOptions,
           {
             headers: {
-              Authorization: `Bearer ${process.env.VUE_APP_OPENAI_API_KEY}`,
+              Authorization: `Bearer ${import.meta.env.VITE_OPENAI_API_KEY}`,
               Accept: "application/json",
             },
           }
@@ -68,8 +66,9 @@ export default {
     },
   },
 };
-// https://www.bacancytechnology.com/blog/chatgpt-integration-with-node-and-vue
 </script>
+
+ <!-- https://www.bacancytechnology.com/blog/chatgpt-integration-with-node-and-vue -->
 
 <style>
 #app {

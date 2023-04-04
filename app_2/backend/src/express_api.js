@@ -1,6 +1,8 @@
 const express = require('express');
 const app = express();
 const bodyParser = require('body-parser');
+// import axios
+const axios = require('axios');
 // find a way to load my generate_names function
 
 
@@ -10,6 +12,8 @@ const origins = [
     'http://localhost',
     'http://localhost:8000',
 ]
+
+// https://vercel.com/guides/using-express-with-vercel
 
 // enable cors 
 app.use(function (req, res, next) {
@@ -21,6 +25,8 @@ app.use(function (req, res, next) {
 app.get('/', function(req, res) {
     res.send("Welcome to the baby name generator API");
 });
+
+app.post()
 
 app.post('/random_generator', function(req, res) {
     const { gender } = req.body;

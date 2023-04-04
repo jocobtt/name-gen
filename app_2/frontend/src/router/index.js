@@ -27,14 +27,22 @@ const routes = [
       title: 'LLMModel'
     }
   },
-  // {
-  //   path: '/hf',
-  //   name: 'HFModel',
-  //   component: () => import('../views/HFNameGen.vue'),
-  //   meta: {
-  //     title: 'HFModel'
-  //   }
-  // },
+  {
+    path: '/surprise',
+    name: 'SurpriseModel',
+    component: () => import('../views/SurpriseModel.vue'),
+    meta: {
+      title: 'SurpriseModel'
+    }
+  },
+  {
+    path: '/hf',
+    name: 'HFModel',
+    component: () => import('../views/HFNameGen.vue'),
+    meta: {
+      title: 'HFModel'
+    }
+  },
   // {
   //   path: '/markov',
   //   name: 'RandomNameView',

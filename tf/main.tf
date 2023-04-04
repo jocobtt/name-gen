@@ -42,7 +42,7 @@ provider "google-beta" {
 # }
 
 resource "google_cloud_run_service" "gcr_service" {
-  name     = "mygcrservice"
+  name     = "streamlit"
   #count    = var.cloud_run ? 1 : 0
   
   location = var.location
@@ -77,6 +77,23 @@ resource "google_cloud_run_service" "gcr_service" {
     }
   }
   autogenerate_revision_name = true
+}
+
+data "google_iam_policy" "noauth" {
+  binding {
+    role = "roles/run.invoker"
+    members = [
+      "allUsers",
+    ]
+  }
+}
+
+resource "google_cloud_run_service_iam_policy" "noauth" {
+  location    = google_cloud_run_service.gcr_service.location
+  project     = google_cloud_run_service.gcr_service.project
+  service     = google_cloud_run_service.gcr_service.name
+
+  policy_data = data.google_iam_policy.noauth.policy_data
 }
 
 // fastapi app 
@@ -114,4 +131,13 @@ resource "google_cloud_run_service" "fast-name" {
     }
   }
   autogenerate_revision_name = true
+
+}
+# allow unauthenticated access to the service 
+resource "google_cloud_run_service_iam_policy" "noauth2" {
+  location    = google_cloud_run_service.fast-name.location
+  project     = google_cloud_run_service.fast-name.project
+  service     = google_cloud_run_service.fast-name.name
+
+  policy_data = data.google_iam_policy.noauth.policy_data
 }
