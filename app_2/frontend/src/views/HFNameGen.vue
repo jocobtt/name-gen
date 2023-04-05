@@ -19,8 +19,12 @@
 <script>
 //import axios from "axios";
 import { HfInference } from "@huggingface/inference";
+if (process.env.VERCEL_ENV) {
+  const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
+} else {
+  const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
+}
 
-const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
 
 export default {
   name: "HuggingFace",
