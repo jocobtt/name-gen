@@ -25,7 +25,7 @@ if (process.env.VERCEL_ENV) {
   const VITE_OPENAI_API_KEY = process.env.VITE_OPENAI_API_KEY;
 } else {
   const VITE_OPENAI_API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
-}
+};
 //console.log("OPENAI_API_KEY:", import.meta.env.VITE_OPENAI_API_KEY)
 export default {
   name: "LLMModel",
