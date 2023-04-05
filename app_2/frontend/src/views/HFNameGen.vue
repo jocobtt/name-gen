@@ -1,26 +1,30 @@
 <template>
   <div class="model">
-      <h1>👶 Generate a Baby Name Using LLM's </h1>
-          <h2>Input gender here</h2>
-          <!-- <label for="gender">Gender: </label> -->
-            <input type="text" v-model="gender" class="form-control" placeholder="Enter gender of baby"/>
-        <div class="buttons">
-          <button @click="generateName">Generate Name!</button>
-        </div>
-        <div v-if="modelOutput">
-          <p>The generated baby name is: {{ modelOutput }}</p>
-        </div>
-        <!-- <div class="model__content__right__description">
-          <p>This model is a randomly generated name using Large Language Models!</p>
-        </div> -->
+    <h1>👶 Generate a Name With LLM's </h1>
+    <h2>Input gender here</h2>
+    <div class="input-container">
+      <input type="text" v-model="gender" class="form-control" placeholder="Enter gender of baby" />
+    </div>
+    <div class="buttons">
+      <button @click="generateName">Generate Name!</button>
+    </div>
+    <Transition name="fade">
+    <div v-if="modelOutput">
+      <p>The generated baby name is: {{ modelOutput }}</p>
+    </div>
+  </Transition>
   </div>
 </template>
 
 <script>
 //import axios from "axios";
 import { HfInference } from "@huggingface/inference";
+if (process.env.VERCEL_ENV) {
+  const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
+} else {
+  const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
+}
 
-const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
 
 export default {
   name: "HuggingFace",
@@ -58,6 +62,28 @@ export default {
   margin: 100px auto;
   padding: 0 20px;
 }
+
+.input-container {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 1rem;
+}
+
+input.form-control {
+  width: 100%;
+  max-width: 500px;
+  padding: 0.5rem 1rem;
+  font-size: 1rem;
+  border: 2px solid #ced4da;
+  border-radius: 5px;
+  outline: none;
+}
+
+input.form-control:focus {
+  border-color: #80bdff;
+  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+}
+
 svg {
   /* important for responsiveness */
   display: block;
@@ -67,6 +93,7 @@ svg {
   height: 100%;
   overflow: visible;
 }
+
 .buttons {
   margin-top: 2rem;
 }

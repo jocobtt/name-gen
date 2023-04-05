@@ -28,7 +28,7 @@ export default {
 
 <style scoped>
 footer {
-    background-color: #f8f8f8;
+    background-color: rgb(122, 191, 247);
     padding: 1rem;
     font-size: 0.9rem;
     text-align: center;

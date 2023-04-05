@@ -1,24 +1,32 @@
 <template>
-    <div class="model">
-        <h1>👶 Generate a Baby Name Using LLM's </h1>
-            <h2>Input gender here</h2>
-            <!-- <label for="gender">Gender: </label> -->
-              <input type="text" v-model="gender" class="form-control" placeholder="Enter gender of baby"/>
-          <div class="buttons">
-            <button @click="generateName">Generate Name!</button>
-          </div>
-          <div v-if="modelOutput">
-            <p>The generated baby name is: {{ modelOutput }}</p>
-          </div>
-          <!-- <div class="model__content__right__description">
-            <p>This model is a randomly generated name using Large Language Models!</p>
-          </div> -->
+  <div class="model">
+    <h1>👶 Generate a Name With LLM's </h1>
+    <h2>Input gender here</h2>
+    <div class="input-container">
+      <input type="text" v-model="gender" class="form-control" placeholder="Enter gender of baby" />
     </div>
+    <div class="buttons">
+      <button @click="generateName">Generate Name!</button>
+    </div>
+    <Transition name="fade">
+    <div v-if="modelOutput">
+      <p>The generated baby name is: {{ modelOutput }}</p> 
+      <!-- fix the output to align with the json file we will spit out -->
+    </div>
+  </Transition>
+  </div>
 </template>
   
 <script>
 import axios from "axios";
-console.log("OPENAI_API_KEY:", import.meta.env.VITE_OPENAI_API_KEY)
+// if running on vercel use process.env instead of import.meta.env
+// conditional statement to check if running on vercel or not
+if (process.env.VERCEL_ENV) {
+  const VITE_OPENAI_API_KEY = process.env.VITE_OPENAI_API_KEY;
+} else {
+  const VITE_OPENAI_API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
+}
+//console.log("OPENAI_API_KEY:", import.meta.env.VITE_OPENAI_API_KEY)
 export default {
   name: "LLMModel",
   data() {
@@ -31,7 +39,15 @@ export default {
     async generateName() { 
       try {
         console.log("Gender:", this.gender);
-        const prompt = `You are the world's most creative and inspiring name creator for newly born babies. Generate a name for a ${this.gender} baby. Be as creative as possible. You can do this!`;
+        const prompt = `You are the world's most creative and inspiring name creator for newly born babies. Generate a name for a ${this.gender} baby. Be as creative as possible. Limit the meaning to one sentence. Return the name in the following json format:   {
+    name: "",
+    meaning: "",
+    origin: "",
+    uniqueness: 0.0,
+    }`; // return the name in json format so we don't get inconsistent results
+        // json format: name: "name", name meaning: "name meaning", name origin: "name origin", uniquness: "uniquness"
+        // 
+
         const requestOptions = {
           model: "gpt-3.5-turbo", 
           //prompt: prompt,
@@ -40,7 +56,7 @@ export default {
             //{ role: "assistant", content: 'rewrite:' },
           ],
           temperature: 1.0,
-          max_tokens: 50,
+          max_tokens: 100,
           top_p: 1,
           frequency_penalty: 0.0,
           presence_penalty: 0.8,
@@ -51,7 +67,7 @@ export default {
           requestOptions,
           {
             headers: {
-              Authorization: `Bearer ${import.meta.env.VITE_OPENAI_API_KEY}`,
+              Authorization: `Bearer ${VITE_OPENAI_API_KEY}`,
               Accept: "application/json",
             },
           }
@@ -70,27 +86,50 @@ export default {
 
  <!-- https://www.bacancytechnology.com/blog/chatgpt-integration-with-node-and-vue -->
 
-<style>
-#app {
-  font-family: Avenir, Helvetica, Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-align: center;
-  color: #2c3e50;
-  max-width: 720px;
-  margin: 100px auto;
-  padding: 0 20px;
-}
-svg {
-  /* important for responsiveness */
-  display: block;
-  fill: none;
-  stroke: none;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.buttons {
-  margin-top: 2rem;
-}
-</style>
+ <style>
+ #app {
+   font-family: Avenir, Helvetica, Arial, sans-serif;
+   -webkit-font-smoothing: antialiased;
+   -moz-osx-font-smoothing: grayscale;
+   text-align: center;
+   color: #2c3e50;
+   max-width: 720px;
+   margin: 100px auto;
+   padding: 0 20px;
+ }
+ 
+ .input-container {
+   display: flex;
+   justify-content: center;
+   margin-bottom: 1rem;
+ }
+ 
+ input.form-control {
+   width: 100%;
+   max-width: 500px;
+   padding: 0.5rem 1rem;
+   font-size: 1rem;
+   border: 2px solid #ced4da;
+   border-radius: 5px;
+   outline: none;
+ }
+ 
+ input.form-control:focus {
+   border-color: #80bdff;
+   box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
+ }
+ 
+ svg {
+   /* important for responsiveness */
+   display: block;
+   fill: none;
+   stroke: none;
+   width: 100%;
+   height: 100%;
+   overflow: visible;
+ }
+ 
+ .buttons {
+   margin-top: 2rem;
+ }
+ </style>
