@@ -43,3 +43,4 @@ To do:
 - finish pytorch model 
 - visualize model performance 
 - include upvote button if you like the name & include way to create personal profiles? 
+- get surprise page working

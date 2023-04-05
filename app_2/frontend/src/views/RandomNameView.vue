@@ -48,26 +48,46 @@ export default {
 </script>
 
 <style>
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
 #app {
-  font-family: Avenir, Helvetica, Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+  /* Set the width to 80% for larger screens */
+  width: 80%;
+  /* Set the maximum width for smaller screens */
+  max-width: 720px;
+  font-family: 'Montserrat', sans-serif;
   text-align: center;
   color: #2c3e50;
-  max-width: 720px;
-  margin: 100px auto;
-  padding: 0 20px;
+  padding: 2rem;
+  background-color: #f8f9fa;
+  border-radius: 10px;
+  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
 }
-svg {
-  /* important for responsiveness */
-  display: block;
-  fill: none;
-  stroke: none;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
+
+/* Your other styles remain the same */
+
+/* Media query for extra small devices (phones) */
+@media (max-width: 575.98px) {
+  #app {
+    width: 100%;
+  }
 }
-.buttons {
-  margin-top: 2rem;
+
+/* Media query for small devices (tablets) */
+@media (min-width: 576px) and (max-width: 767.98px) {
+  #app {
+    width: 90%;
+  }
 }
 </style>
