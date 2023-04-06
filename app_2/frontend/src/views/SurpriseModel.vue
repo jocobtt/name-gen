@@ -2,23 +2,34 @@
   <div class="model">
     <h1>👶 Generate a Baby Name </h1>
     <h2>Input gender here</h2>
-    <div class="input-container">
-      <input type="text" v-model="gender" class="form-control" placeholder="Enter gender of baby" />
-    </div>
+    <v-container fluid>
+      <v-row>
+        <v-col cols="12" class="text-center">
+          <v-btn-toggle v-model="gender" mandatory>
+            <v-btn value="girl">Girl</v-btn>
+            <v-btn value="boy">Boy</v-btn>
+            <v-btn value="unisex">Unisex</v-btn>
+          </v-btn-toggle>
+        </v-col>
+      </v-row>
+    </v-container>
     <div class="buttons">
-      <button @click="generateName">Generate Name!</button>
+      <v-btn color="blue" @click="generateName">Generate Name!</v-btn>
     </div>
     <Transition name="fade">
-    <div v-if="modelOutput">
-      <p>The generated baby name is: {{ modelOutput }}</p>
-    </div>
+      <div v-if="modelOutput">
+        <v-card class="mx-auto my-4" max-width="500">
+          <v-card-title class="headline">Generated Baby Name:</v-card-title>
+          <v-card-text class="text-center">{{ modelOutput }}</v-card-text>
+        </v-card>
+      </div>
   </Transition>
   </div>
 </template>
   
 <script>
 export default {
-  name: "App",
+  name: "SurpriseModel",
   data() {
     return {
       gender: "",
@@ -32,12 +43,26 @@ export default {
       } else if (this.gender === "girl") {
         this.modelOutput = "You are going to be grandparents!";
       }
+      else {
+        this.modelOutput = "You are going to be grandparents!";
+      }
     },
   },
 };
 </script>
 
-<style>
+
+<style scoped>
+.radio-style {
+  border-radius: 50%;
+  width: 80px;
+  height: 80px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+</style>
+<!-- <style>
 html,
 body {
   height: 100%;
@@ -111,78 +136,6 @@ svg {
   #app {
     width: 90%;
   }
-}
-</style>
-
-<!-- <style>
-#app {
-  font-family: 'Montserrat', sans-serif;
-  text-align: center;
-  color: #2c3e50;
-  max-width: 720px;
-  margin: 100px auto;
-  padding: 0 20px;
-  background-color: #f8f9fa;
-  border-radius: 10px;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
-}
-
-h1 {
-  font-size: 2.5rem;
-  color: #4a4a4a;
-  margin-bottom: 1rem;
-}
-
-input {
-  display: block;
-  width: 90%;
-  padding: 0.5rem 1rem;
-  font-size: 1rem;
-  border: 2px solid #ced4da;
-  border-radius: 5px;
-  margin-bottom: 1rem;
-  outline: none;
-}
-
-input:focus {
-  border-color: #80bdff;
-  box-shadow: 0 0 0 0.2rem rgba(0, 123, 255, 0.25);
-}
-
-.buttons {
-  margin-top: 1rem;
-}
-
-button {
-  background-color: #007bff;
-  border: none;
-  color: white;
-  padding: 0.5rem 1rem;
-  font-size: 1rem;
-  border-radius: 5px;
-  cursor: pointer;
-  transition: background-color 0.2s;
-}
-
-button:hover {
-  background-color: #0056b3;
-}
-
-.output {
-  margin-top: 2rem;
-  background-color: #e9ecef;
-  border-radius: 5px;
-  padding: 1rem;
-}
-
-.fade-enter-active,
-.fade-leave-active {
-  transition: opacity 0.5s;
-}
-
-.fade-enter,
-.fade-leave-to {
-  opacity: 0;
 }
 </style> -->
 

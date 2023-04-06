@@ -1,17 +1,28 @@
 <template>
   <div class="model">
-    <h1>👶 Generate a Name With LLM's </h1>
+    <h1>👶 Generate a Baby Name </h1>
     <h2>Input gender here</h2>
-    <div class="input-container">
-      <input type="text" v-model="gender" class="form-control" placeholder="Enter gender of baby" />
-    </div>
+    <v-container fluid>
+      <v-row>
+        <v-col cols="12" class="text-center">
+          <v-btn-toggle v-model="gender" mandatory>
+            <v-btn value="girl">Girl</v-btn>
+            <v-btn value="boy">Boy</v-btn>
+            <v-btn value="unisex">Unisex</v-btn>
+          </v-btn-toggle>
+        </v-col>
+      </v-row>
+    </v-container>
     <div class="buttons">
-      <button @click="generateName">Generate Name!</button>
+      <v-btn color="blue" @click="generateName">Generate Name!</v-btn>
     </div>
     <Transition name="fade">
-    <div v-if="modelOutput">
-      <p>The generated baby name is: {{ modelOutput }}</p>
-    </div>
+      <div v-if="modelOutput">
+        <v-card class="mx-auto my-4" max-width="500">
+          <v-card-title class="headline">Generated Baby Name:</v-card-title>
+          <v-card-text class="text-center">{{ modelOutput }}</v-card-text>
+        </v-card>
+      </div>
   </Transition>
   </div>
 </template>

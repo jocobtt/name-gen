@@ -4,15 +4,22 @@ from pydantic import BaseModel, BaseSettings
 import uvicorn
 import pickle
 from typing import Dict, Optional
-
+import os 
+import openai
+import requests
 #class Settings(BaseSettings):
 #    rnn_model_path: str = 'app/models/ml/model.h5'
 #    feature_names_path: str = 'app/models/ml/feature_names.json'
 #    words = []
 #    characters = []
 
+openai.api_key = os.environ.get("OPENAI_API_KEY")
+
 class TextRequest(BaseModel):
     gender: Optional[str] 
+
+class Prompt(BaseModel):
+    prompt: Optional[str]
 
 #settings = Settings()
 app = FastAPI()
@@ -45,6 +52,24 @@ async def random_gen(data: TextRequest):
     gender = data.gender
     name = generate_name(gender)
     return {"name": name}
+
+@app.post("/llm_generator")
+async def generate(prompt: Prompt, data: TextRequest):
+    try:
+        response = openai.Completion.create(
+            engine="davinci",
+            prompt=prompt.prompt,
+            max_tokens = 50,
+            temperature=0.9,
+            top_p=1,
+            frequency_penalty=0.0,
+            presence_penalty=0.0,
+            stop = None,
+            n = 1,
+        )
+        return {"name": response.choices[0].text}
+    except Exception as e:
+        return {"error": e}
 
 # https://blog.logrocket.com/deploying-fastapi-applications-to-vercel/
 # https://github.com/marcorichetta/fastapi-vercel
