@@ -34,7 +34,7 @@ App dev side of things:
 https://testdriven.io/blog/developing-a-single-page-app-with-fastapi-and-vuejs/ **
 https://vuejsexamples.com/machine-learning-project-that-predicts-whether-an-email-is-spam-or-not/ **
 https://github.com/adam-kwiatkowski/spambase-ml/blob/master
-
+https://github.com/Faez-B/openAI-integration
 
 To do:
 - Styling - make it look good 

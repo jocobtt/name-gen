@@ -19,14 +19,14 @@ const routes = [
       title: 'About'
     }
   },
-  {
-    path: '/llm',
-    name: 'LLMModel',
-    component: () => import('../views/LLMModel.vue'),
-    meta: {
-      title: 'LLMModel'
-    }
-  },
+  // {
+  //   path: '/llm',
+  //   name: 'LLMModel',
+  //   component: () => import('../views/LLMModel.vue'),
+  //   meta: {
+  //     title: 'LLMModel'
+  //   }
+  // },
   {
     path: '/surprise',
     name: 'SurpriseModel',
@@ -35,14 +35,14 @@ const routes = [
       title: 'SurpriseModel'
     }
   },
-  {
-    path: '/hf',
-    name: 'HFModel',
-    component: () => import('../views/HFNameGen.vue'),
-    meta: {
-      title: 'HFModel'
-    }
-  },
+  // {
+  //   path: '/hf',
+  //   name: 'HFModel',
+  //   component: () => import('../views/HFNameGen.vue'),
+  //   meta: {
+  //     title: 'HFModel'
+  //   }
+  // },
   {
     path: '/contact',
     name: 'Contact',
@@ -67,14 +67,14 @@ const routes = [
   //     title: 'RnnModel'
   //   }
   // },
-    // {
-  //   path: '/surprise',
-  //   name: 'SurpriseModel',
-  //   component: () => import('../views/SurpriseModel.vue'),
-  //   meta: {
-  //     title: 'SupriseModel'
-  //   }
-  // },
+  {
+    path: '/random_gen',
+    name: 'SurpriseModel',
+    component: () => import('../views/SurpriseModel.vue'),
+    meta: {
+      title: 'RandomNameGen'
+    }
+  },
   {
     path: '/:pathMatch(.*)*',
     component: () => import('../views/NotFound.vue'),
