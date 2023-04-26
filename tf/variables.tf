@@ -21,7 +21,7 @@ variable "app_version" {
 
 variable "auto_scale" {
   type    = number 
-  default = "5"
+  default = "3"
 }
 
 /*variable "cloud_run" {

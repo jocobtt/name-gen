@@ -1,6 +1,6 @@
 <template>
   <div class="model">
-    <h1>👶 Generate a Baby Name </h1>
+    <h1>👶🏻 Generate a Baby Name </h1>
     <h2>Input gender here</h2>
     <v-container fluid>
       <v-row>
@@ -46,6 +46,11 @@ export default {
       else {
         this.modelOutput = "You are going to be grandparents!";
       }
+    },
+    watch: {
+      gender() {
+        this.generateName();
+      },
     },
   },
 };

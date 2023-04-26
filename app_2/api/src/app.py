@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-#from fastapi.middleware.cors import CORSMiddleware  # NEW
+from fastapi.middleware.cors import CORSMiddleware  
 from pydantic import BaseModel, BaseSettings
 import uvicorn
 import pickle
@@ -7,36 +7,25 @@ from typing import Dict, Optional
 import os 
 import openai
 import requests
-#class Settings(BaseSettings):
-#    rnn_model_path: str = 'app/models/ml/model.h5'
-#    feature_names_path: str = 'app/models/ml/feature_names.json'
-#    words = []
-#    characters = []
-
-openai.api_key = os.environ.get("OPENAI_API_KEY")
+import json
+from dotenv import load_dotenv
+load_dotenv()
 
 class TextRequest(BaseModel):
     gender: Optional[str] 
 
-class Prompt(BaseModel):
-    prompt: Optional[str]
-
 #settings = Settings()
 app = FastAPI()
 
-origins = [
-    "http://localhost",
-    "http://localhost:8000",
-]
-
-#app.add_middleware(
-#    CORSMiddleware,
-#    allow_origins=origins,
-#    allow_credentials=True,
-#    allow_methods=["*"],
-#    allow_headers=["*"],
-#)
-
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+# https://testdriven.io/blog/developing-a-single-page-app-with-fastapi-and-vuejs/
+# https://blog.logrocket.com/deploying-fastapi-applications-to-vercel/
 @app.get("/")
 def home():
     return "Welcome to baby name generator!"
@@ -54,22 +43,37 @@ async def random_gen(data: TextRequest):
     return {"name": name}
 
 @app.post("/llm_generator")
-async def generate(prompt: Prompt, data: TextRequest):
+async def generate(data: TextRequest):
+    openai.api_key = os.environ.get("VITE_OPENAI_API_KEY")
+    prompt = f'''Generate a baby name for a {data.gender} baby. Return a unique name, do not repeat. Limit the meaning to one sentence. Return the name in the following json format:
+    {{
+    name: "",
+    meaning: "",
+    origin: "",
+    uniqueness: 0.0,
+    }}'''
+    headers = {"Content-Type": "application/json",
+               "Authorization": "Bearer " + os.environ.get("VITE_OPENAI_API_KEY")}
+    requestOptions = {
+        "messages": [{"role": "system", "content": prompt},],
+        "model": "gpt-3.5-turbo",
+        "temperature": 0.5,
+        "max_tokens": 100,
+    }
     try:
-        response = openai.Completion.create(
-            engine="davinci",
-            prompt=prompt.prompt,
-            max_tokens = 50,
-            temperature=0.9,
-            top_p=1,
-            frequency_penalty=0.0,
-            presence_penalty=0.0,
-            stop = None,
-            n = 1,
-        )
-        return {"name": response.choices[0].text}
+        response = requests.post("https://api.openai.com/v1/chat/completions", json = requestOptions, headers = headers)
+        print("Raw response from OpenAI API:", response.json())
+        #  return as json object 
+        answer = response.json()["choices"][0]["message"]["content"]
+        print(answer)
+        parsedOutput = json.loads(answer)
+        print(parsedOutput)
+        return parsedOutput
     except Exception as e:
-        return {"error": e}
+        return {"error": str(e)}
+
+#@app.post("/langchain_generator")
+# @app.post("/hf_generator")
 
 # https://blog.logrocket.com/deploying-fastapi-applications-to-vercel/
 # https://github.com/marcorichetta/fastapi-vercel
@@ -100,12 +104,12 @@ def generate_name(gender):
     if gender == "female":
         # load pickle file
         model = load_model("./train/female_model.pkl")
-        name = sorted(model.make_short_sentence(max_chars=25, test_output=False, tries = 100))
+        name = model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
         return name
     else:
         # load pickle file
         model = load_model("./train/male_model.pkl")
-        name = sorted(model.make_short_sentence(max_chars=25, test_output=False, tries = 100))
+        name = model.make_short_sentence(max_chars=25, test_output=False, tries = 100)
         return name
 
 def load_model(model_name):

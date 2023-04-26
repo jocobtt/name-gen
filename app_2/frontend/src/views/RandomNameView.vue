@@ -1,6 +1,6 @@
 <template>
   <div class="model">
-    <h1>👶 Generate a Baby Name </h1>
+    <h1>👶🏻 Generate a Baby Name </h1>
     <h2>Input gender here</h2>
     <v-container fluid>
       <v-row>
@@ -20,7 +20,7 @@
       <div v-if="modelOutput">
         <v-card class="mx-auto my-4" max-width="500">
           <v-card-title class="headline">Generated Baby Name:</v-card-title>
-          <v-card-text class="text-center">{{ modelOutput }}</v-card-text>
+          <v-card-text class="text-center">{{ modelOutput.name }}</v-card-text>
         </v-card>
       </div>
   </Transition>
@@ -29,12 +29,9 @@
 
 <script>
 import axios from "axios";
-import dotenv from "dotenv";
-dotenv.config();
-// will eventually need some env variables for the API key
 
 export default {
-  name: "Random_Name",
+  name: "RandomNameView",
   data() {
     return {
       gender: "",
@@ -46,10 +43,11 @@ export default {
       console.log("Gender", this.gender)
       try {
         const response = await axios.post(
-          "http://localhost:5000/random_generator", // change this to your API endpoint URL
-          { input: this.field1 }
+          "/random_generator", 
+          { gender: this.gender }
         );
-        this.modelOutput = response.data.output;
+        console.log("response:", response);
+        this.modelOutput = response.data;
       } catch (error) {
         console.log(error);
       }

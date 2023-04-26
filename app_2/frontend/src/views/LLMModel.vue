@@ -1,6 +1,6 @@
 <template>
   <div class="model">
-    <h1>👶 Generate a Baby Name </h1>
+    <h1>👶🏻 Generate a Baby Name </h1>
     <h2>Input gender here</h2>
     <v-container fluid>
       <v-row>
@@ -20,7 +20,12 @@
       <div v-if="modelOutput">
         <v-card class="mx-auto my-4" max-width="500">
           <v-card-title class="headline">Generated Baby Name:</v-card-title>
-          <v-card-text class="text-center">{{ modelOutput }}</v-card-text>
+          <v-card-text class="text-center">
+            <div><strong>Name:</strong> {{ modelOutput.name }}</div>
+            <div><strong>Meaning:</strong> {{ modelOutput.meaning }}</div>
+            <div><strong>Origin:</strong> {{ modelOutput.origin }}</div>
+            <div><strong>Uniqueness:</strong> {{ modelOutput.uniqueness }}</div>
+          </v-card-text>
         </v-card>
       </div>
   </Transition>
@@ -31,11 +36,8 @@
 import axios from "axios";
 // if running on vercel use process.env instead of import.meta.env
 // conditional statement to check if running on vercel or not
-if (process.env.VERCEL_ENV) {
-  const VITE_OPENAI_API_KEY = process.env.VITE_OPENAI_API_KEY;
-} else {
-  const VITE_OPENAI_API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
-};
+
+// const VITE_OPENAI_API_KEY = import.meta.env.VITE_OPENAI_API_KEY;
 
 //console.log("OPENAI_API_KEY:", import.meta.env.VITE_OPENAI_API_KEY)
 export default {
@@ -50,46 +52,27 @@ export default {
     async generateName() { 
       try {
         console.log("Gender:", this.gender);
-        const prompt = `You are the world's most creative and inspiring name creator for newly born babies. Generate a name for a ${this.gender} baby. Be as creative as possible. Limit the meaning to one sentence. Return the name in the following json format:   {
-    name: "",
-    meaning: "",
-    origin: "",
-    uniqueness: 0.0,
-    }`; // return the name in json format so we don't get inconsistent results
-        // json format: name: "name", name meaning: "name meaning", name origin: "name origin", uniquness: "uniquness"
-        // 
-
-        const requestOptions = {
-          model: "gpt-3.5-turbo", 
-          //prompt: prompt,
-          messages: [
-            { role: "system", content: prompt },
-            //{ role: "assistant", content: 'rewrite:' },
-          ],
-          temperature: 1.0,
-          max_tokens: 100,
-          top_p: 1,
-          frequency_penalty: 0.0,
-          presence_penalty: 0.8,
+        const data = {
+          gender: this.gender
         };
-        console.log("request options:", requestOptions);
+        // console.log("request options:", requestOptions);
         const response = await axios.post(
-          "https://api.openai.com/v1/chat/completions",
-          requestOptions,
-          {
-            headers: {
-              Authorization: `Bearer ${VITE_OPENAI_API_KEY}`,
-              Accept: "application/json",
-            },
-          }
+          "/llm_generator",
+          data,
         );
         console.log("response:", response);
-        const answer = response.data.choices[0].message.content;
+        const answer = response.data;
         console.log(answer);
+        // const parsedOutput = JSON.parse(answer);
         this.modelOutput = answer;
       } catch (error) {
         console.log(error);
       }
+    },
+    watch: {
+      gender() {
+        this.generateName();
+      },
     },
   },
 };
@@ -144,3 +127,15 @@ export default {
    margin-top: 2rem;
  }
  </style>
+
+       <!-- input for slider to handle the randomness of the name/uniqueness of name
+      <v-row>
+        <v-col cols="12" class="text-center">     <div>Randomness: {{ randomness }}</div>
+    <v-slider
+      v-model="randomness"
+      min="0.1"
+      max="1.0"
+      step="0.1"
+      color="blue"
+      thumb-label="always"
+    ></v-slider></v-col></v-row> -->

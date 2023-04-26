@@ -19,16 +19,16 @@ const routes = [
       title: 'About'
     }
   },
-  // {
-  //   path: '/llm',
-  //   name: 'LLMModel',
-  //   component: () => import('../views/LLMModel.vue'),
-  //   meta: {
-  //     title: 'LLMModel'
-  //   }
-  // },
   {
-    path: '/surprise',
+     path: '/llm',
+     name: 'LLMModel',
+     component: () => import('../views/LLMModel.vue'),
+     meta: {
+       title: 'LLMModel'
+     }
+  },
+  {
+    path: '/random_gen',
     name: 'SurpriseModel',
     component: () => import('../views/SurpriseModel.vue'),
     meta: {
@@ -51,14 +51,14 @@ const routes = [
       title: 'Contact'
     }
   },
-  // {
-  //   path: '/markov',
-  //   name: 'RandomNameView',
-  //   component: () => import('../views/RandomNameView.vue'),
-  //   meta: {
-  //     title: 'RandomNameView'
-  //   }
-  // },
+  {
+    path: '/markov',
+    name: 'RandomNameView',
+    component: () => import('../views/RandomNameView.vue'),
+      meta: {
+      title: 'RandomNameView'
+      }
+  },
     // {
   //   path: '/rnn',
   //   name: 'RnnModel',

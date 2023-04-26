@@ -1,6 +1,6 @@
 <template>
   <div id="home-page">
-    <h1>👶 Baby Name Generator</h1>
+    <h1>👶🏻 Baby Name Generator</h1>
     <div id="main-part">
       <p> This App showcases a few different ways to generate potential names for a baby. Try it out in the different pages we have available and please give any feedback you have, if any!</p>
       <br />
