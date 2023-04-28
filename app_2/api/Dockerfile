@@ -1,6 +1,8 @@
 # fastapi 
 FROM python:3.10-slim as builder 
 
+ARG VITE_OPENAI_API_KEY
+
 # RUN apt-get update && \
 #     apt-get install -y --no-install-recommends gcc
 RUN python -m venv /opt/venv
@@ -24,6 +26,9 @@ RUN mkdir /work
 COPY --from=builder /opt/venv /opt/venv
 COPY --from=builder /work/src /work
 WORKDIR /work
+
+# set our environment variable 
+ENV VITE_OPENAI_API_KEY=$VITE_OPENAI_API_KEY
 
 EXPOSE 8000
 

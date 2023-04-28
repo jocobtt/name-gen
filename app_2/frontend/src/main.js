@@ -5,7 +5,7 @@ import router from './router';
 // to use fastapi 
 import axios from 'axios';
   axios.defaults.withCredentials = true;
-  axios.defaults.baseURL = 'http://localhost:8000/'; // our FastAPI server. If we host the fastapi server elsewhere we can just change the url parameter here
+  axios.defaults.baseURL = 'http://localhost:8000/'; // our FastAPI server in cloud run. If we host the fastapi server elsewhere we can just change the url parameter here
 
 // add vuetify 
 import "vuetify/styles";

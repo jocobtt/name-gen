@@ -20,6 +20,13 @@ def create_name(name1: str, name2: str, gender: str, inspo: bool, modelType: str
         input_variables = ["name1", "name2", "gender"],
         template = f"""You are the world's best name creator for baby names. Use the baby's {gender}, parent's {name1} and parent's {name2} to create a unique name for a baby that is appropriate.""",
     )
+    #     prompt = f'''Generate a baby name for a {data.gender} baby. Return a unique name, do not repeat. Limit the meaning to one sentence. Return the name in the following json format:
+    # {{
+    # name: "",
+    # meaning: "",
+    # origin: "",
+    # uniqueness: 0.0,
+    # }}'''
     memory =  ConversationBufferMemory(memory_key = "name1", memory_size = 100, verbose = True)
     # llm chain 
     chain1 = LLMChain(llm = llm, prompt = prompt1, output_key = "name", memory = memory, verbose = True)

@@ -27,14 +27,6 @@ const routes = [
        title: 'LLMModel'
      }
   },
-  {
-    path: '/random_gen',
-    name: 'SurpriseModel',
-    component: () => import('../views/SurpriseModel.vue'),
-    meta: {
-      title: 'SurpriseModel'
-    }
-  },
   // {
   //   path: '/hf',
   //   name: 'HFModel',
