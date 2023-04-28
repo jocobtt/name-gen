@@ -1,6 +1,6 @@
 <template>
   <div class="model">
-    <h1>👶 Generate a Baby Name </h1>
+    <h1>👶🏻 Generate a Baby Name </h1>
     <h2>Input gender here</h2>
     <v-container fluid>
       <v-row>
@@ -28,14 +28,7 @@
 </template>
 
 <script>
-//import axios from "axios";
-import { HfInference } from "@huggingface/inference";
-if (process.env.VERCEL_ENV) {
-  const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
-} else {
-  const hf = new HfInference(import.meta.env.VITE_HF_API_KEY);
-};
-
+import axios from "axios";
 
 export default {
   name: "HuggingFace",
@@ -46,17 +39,30 @@ export default {
     };
   },
   methods: {
-    async generateName() {
+    async generateName() { 
       try {
-        console.log("gender:", this.gender)
-        const response = await hf.textGeneration({
-          model: "gpt2",
-          inputs: `Generate 5 names for a baby ${gender}.`
-        });
-        this.modelOutput = response.data.output;
+        console.log("Gender:", this.gender);
+        const data = {
+          gender: this.gender
+        };
+        // console.log("request options:", requestOptions);
+        const response = await axios.post(
+          "/hf_generator",
+          data,
+        );
+        console.log("response:", response);
+        const answer = response.data;
+        console.log(answer);
+        // const parsedOutput = JSON.parse(answer);
+        this.modelOutput = answer;
       } catch (error) {
         console.log(error);
       }
+    },
+    watch: {
+      gender() {
+        this.generateName();
+      },
     },
   },
 };

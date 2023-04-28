@@ -2,6 +2,10 @@ import { createApp } from 'vue';
 import './style.css'; 
 import App from './App.vue';
 import router from './router';
+// to use fastapi 
+import axios from 'axios';
+  axios.defaults.withCredentials = true;
+  axios.defaults.baseURL = 'http://localhost:8000/'; // our FastAPI server in cloud run. If we host the fastapi server elsewhere we can just change the url parameter here
 
 // add vuetify 
 import "vuetify/styles";
@@ -13,9 +17,6 @@ const vuetify = createVuetify({
     components,
     directives,
 });
-
-//axios.defaults.withCredentials = true;
-//axios.defaults.baseURL = 'http://localhost:5000/'; // our FastAPI server
 
 createApp(App).use(router).use(vuetify).mount('#app');
 

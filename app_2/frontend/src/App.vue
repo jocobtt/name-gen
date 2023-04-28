@@ -37,8 +37,9 @@ export default {
   -moz-osx-font-smoothing: grayscale;
   text-align: center;
   color: #2c3e50;
-  max-width: 720px;
-  margin: 100px auto;
+  max-width: 100%; /* Update max-width */
+  min-height: 100vh; /* Add min-height */
+  margin: 0 auto; /* Update margin */
   padding: 0 20px;
 }
 svg {

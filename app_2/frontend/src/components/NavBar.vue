@@ -11,11 +11,11 @@
             <li class="nav-item">
               <router-link class="nav-link" to="/about">About</router-link>
             </li>
-            <!-- <li class="nav-item">
-              <router-link class="nav-link" to="/llm">Generate A Name</router-link>
-            </li> -->
             <li class="nav-item">
-              <router-link class="nav-link" to="/random_gen">Random Name</router-link>
+              <router-link class="nav-link" to="/llm">LLM</router-link>
+            </li>
+            <li class="nav-item">
+              <router-link class="nav-link" to="/markov">Random Name</router-link>
             </li>
               <li class="nav-item">
               <router-link class="nav-link" to="/contact">Contact</router-link>
