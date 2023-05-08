@@ -5,9 +5,9 @@ gunicorn
 fastapi-utils
 fastapi-pagination
 
-
 # for our model 
 markovify
-mlem
 mlflow
+openai 
+langchain
 
