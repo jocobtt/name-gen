@@ -9,10 +9,19 @@ import openai
 import requests
 import json
 from dotenv import load_dotenv
+
+from langchain_ import NameCreator
 load_dotenv()
+
+name_creator = NameCreator()
 
 class TextRequest(BaseModel):
     gender: Optional[str] 
+
+class LLMRequest(BaseModel):
+    gender: Optional[str]
+    name1: Optional[str]
+    name2: Optional[str]
 
 #settings = Settings()
 app = FastAPI()
@@ -72,7 +81,16 @@ async def generate(data: TextRequest):
     except Exception as e:
         return {"error": str(e)}
 
-#@app.post("/langchain_generator")
+@app.post("/langchain_generator")
+async def NameCreator(data: LLMRequest):
+    openai.api_key = os.environ.get("OPENAI_API_KEY")
+    name1_input = data.name1
+    name2_input = data.name2
+    gender_input = data.gender
+    modelType = "gpt-3.5-turbo"
+    result = name_creator.create_name(name1_input, name2_input, gender_input, modelType)
+    return result
+
 # @app.post("/hf_generator")
 
 # https://blog.logrocket.com/deploying-fastapi-applications-to-vercel/
