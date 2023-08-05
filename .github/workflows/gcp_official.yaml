@@ -34,8 +34,8 @@ jobs:
           project_id: seventh-history-374820
           image_name: name-gen-api
           image_tag: latest #name-gen-${{ github.sha }}, ${{ github.sha }}
-          dockerfile: ./app_2/backend/Dockerfile
-          context: ./app_2/backend
+          dockerfile: ./app_2/api/Dockerfile
+          context: ./app_2/api
           build_args: OPENAI_API_KEY=${{ secrets.VITE_OPENAI_API_KEY }}
           # target: build
   
