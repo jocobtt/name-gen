@@ -7,3 +7,5 @@
 *.env
 .terraform*
 *.terraform.lock.hcl
+*node_modules/
+*/node_modules/
