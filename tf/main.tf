@@ -113,6 +113,7 @@ resource "google_cloud_run_service" "fast-name" {
         "autoscaling.knative.dev/maxScale" = var.auto_scale
         # all egress from the service should go through the VPC Connector
         #"run.googleapis.com/vpc-access-egress" = "all-traffic"
+        "no-allow-unauthenticated" = "true"
       }
     }
   }
