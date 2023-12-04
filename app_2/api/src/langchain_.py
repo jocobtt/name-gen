@@ -4,6 +4,8 @@ from langchain.chat_models import ChatOpenAI
 from langchain.chains import LLMChain
 from langchain.prompts import PromptTemplate
 from langchain.chains import SimpleSequentialChain
+# mlflow 
+from langchain.callbacks import MlflowCallbackHandler
 # memory
 from langchain.memory import ChatMessageHistory, ConversationBufferMemory
 import os
@@ -25,8 +27,8 @@ class NameCreator:
         self.api_key = os.environ.get("OPENAI_API_KEY")
 
 def create_name(name1_input: str, name2_input: str, gender_input: str, modelType: str): # inspo: bool,
-    
-    llm = ChatOpenAI(temperature = 0.9, verbose = True, model_name = modelType, max_tokens = 50)
+    mlflow_callback = MlflowCallbackHandler()
+    llm = ChatOpenAI(temperature = 0.9, verbose = True, callbacks = [mlflow_callback], model_name = modelType, max_tokens = 50)
     prompt1 = PromptTemplate(
         input_variables = ["name1", "name2", "gender"],
         template = """You are the world's best name creator for baby names. Given the baby's {gender} and the parents' names {name1} and {name2}, you create the perfect name for the baby. Avoid anything that sounds like the parents names.
@@ -46,7 +48,5 @@ def create_name(name1_input: str, name2_input: str, gender_input: str, modelType
     chain1 = LLMChain(llm = llm, prompt = prompt1, output_key = "name") # memory = memory,
     result = chain1.predict(name1 = name1_input, name2 = name2_input, gender = gender_input)
     return result
-    # create sequential chain? 
-    # chain2 = SimpleSequentialChain(llm = llm, prompt = prompt1, output_key = "name", memory = memory, verbose = True)
-    #return name_out
+
     
