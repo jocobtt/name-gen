@@ -3,7 +3,52 @@ from transformers import BertTokenizer, BertForSequenceClassification
 from torch.utils.data import TensorDataset, random_split
 from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
 from transformers import AdamW, get_linear_schedule_with_warmup
+from tqdm import tqdm
+from langchain.llms.base import LLM, BaseLLM
+from langchain.llms import HuggingFaceHub, OpenLLM
+from langchain.callbacks import MlflowCallbackHandler
+from langchain.chains import LLMChain
+from langchain.prompts import PromptTemplate
+import pinecone
+import mlflow
+from dotenv import load_dotenv
+import os
+import logging
 
+class HuggingFaceLLM(BaseLLM):
+    def __init__(self, gender, name1, name2, randomness, prompt, index_name):
+        load_dotenv()
+        self.api_key = os.environ.get("OPENAI_API_KEY")
+        self.pinecone_api_key = os.environ.get("PINECONE_API_KEY")
+        self.prompt = prompt
+        self.index_name = index_name
+        self.gender = gender
+        self.randomness = randomness
+        self.name1 = name1
+        self.name2 = name2
+        pinecone.init(api_key=self.pinecone_api_key, environment='gcp-starter')
+        self.vector_db = pinecone.Index(index_name)
+
+    # create name function 
+    def create_name(self,name1: str, name2: str, gender: str):
+        mlflow_callback = MlflowCallbackHandler()
+        llm = OpenLLM(temperature = 0.9, verbose = True, model_name = "gpt-3.5-turbo", callbacks = [mlflow_callback], model_id = "gpt", max_tokens = 50)
+        prompt1 = PromptTemplate(
+            input_variables = ["name1", "name2", "gender"],
+            template = self.prompt
+        )
+        chain1 = LLMChain(llm = llm, prompt = prompt1, output_key = "name")
+        result = chain1.predict(name1, name2, gender)
+        return result
+
+
+
+
+
+
+
+
+# another attempt 
 # Load the tokenizer and model
 tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
 model = BertForSequenceClassification.from_pretrained('bert-base-uncased', num_labels=2)
