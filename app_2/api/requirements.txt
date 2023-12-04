@@ -10,4 +10,5 @@ markovify
 mlflow
 openai 
 langchain
+pinecone-client
 
