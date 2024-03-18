@@ -1,5 +1,6 @@
 name: Push to GCR GitHub Action
 on: 
+  workflow_dispatch:
   push:
     branches:
       - main

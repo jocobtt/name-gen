@@ -87,3 +87,14 @@ Implement API key validation or JWTs within your Cloud Run service. The Vercel f
 
 Proxy Service:
 Use a proxy service that can authenticate with Google Cloud Run, which your Vercel frontend would call instead of directly calling the Cloud Run service.
+
+
+
+### To do:
+- upsert and create vector database - just need to run the script/create one remotely
+- improve ui for app 
+- open source/self hosted model 
+- improve model inputs - want to be able to add a few more elements into the model (ie name theme, randomness etc.)
+- work on mlops/llmops aspect of things (will have to be done on my own model)
+    + training/etl pipeline
+- finalize model hosting (terraform code etc.)

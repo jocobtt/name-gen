@@ -1,0 +1,29 @@
+name: Terraform Plan GitHub Action
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'TF/**'
+      - '.github/workflows/terraform-plan.yaml'
+      - '.github/workflows/terraform-apply.yaml'
+
+jobs:
+  terraform-plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v3
+
+      - name: Setup Kubernetes Kind
+        uses: helm/kind-action@main
+
+      # call our composite action
+      - uses: ./.github/actions/terraform-init-and-plan
+        with:
+          gcp-access-key-id: ${{ secrets.AWS_SECRET_ACCESS_KEY_ID }}
+          gcp-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          gcp-region: us-east1
+          tf-directory: TF

@@ -21,3 +21,10 @@ updates:
       interval: "weekly"
     commit-message:
       prefix: ⬆
+  # Terraform 
+  - package-ecosystem: "terraform"
+    directory: "TF/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: ⬆

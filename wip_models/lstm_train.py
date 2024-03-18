@@ -8,19 +8,44 @@ from transformers import BertModel, BertTokenizer
 from tqdm import tqdm
 import onnx
 import os
+from lstm_gen import RNN
 
+# Instantiate the model
+model = RNN(hidden_size, output_size, bert_model_name, num_layers, dropout)
 
-rnn = RNN(128, n_letters)  # Initialize your model with appropriate parameters
+# Define the loss function, optimizer, and scheduler
 criterion = nn.NLLLoss()
 learning_rate = 0.0003
-optimizer = Adam(rnn.parameters(), learning_rate)
+optimizer = Adam(model.parameters(), learning_rate)
+scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=10, gamma=0.1)
+
+# Start an MLflow run and log parameters
+with mlflow.start_run():
+    mlflow.log_param("learning_rate", learning_rate)
+    mlflow.log_param("output_size", output_size)
+    mlflow.log_param("hidden_size", hidden_size)
+
+    # Train the model
+    for epoch in range(num_epochs):
+        for input_text, target_line_tensor in tqdm(train_data):
+            # Train on one batch
+            output, loss = train(input_text, target_line_tensor)
+
+            # Log the loss
+            mlflow.log_metric("loss", loss, step=epoch)
+
+        # Step the scheduler
+        scheduler.step()
+
+    # Log the model
+    mlflow.pytorch.log_model(model, "model")
 
 def train(input_text, target_line_tensor):
     optimizer.zero_grad()
-    loss = 0
-    hidden = rnn.initHidden()
+    hidden = model.initHidden()
 
-    output, hidden = rnn(input_text, hidden)
+    output, hidden = model(input_text, hidden)
+    loss = 0
     for i in range(target_line_tensor.size(0)):
         loss += criterion(output[i], target_line_tensor[i])
 
