@@ -1,9 +1,10 @@
 # create a script to create a vector database of the names
-import pinecone 
+from pinecone import Pinecone, PodSpec
 import tiktoken
 from tqdm import tqdm
 import pandas as pd
 import openai
+from openai import OpenAI
 from datasets import load_dataset
 import os
 import numpy as np
@@ -12,42 +13,37 @@ from dotenv import load_dotenv
 # have columns of name, sex, year, count
 def load_n_embed(dataset, vector_db, model):
     # load the dataset from huggingface 
-    data = load_dataset(dataset, split = 'train')
-    test_data = load_dataset(dataset, split = 'test')
-    # combine the two whole datasets into one
-    data = data.append(test_data)
+    data = load_dataset(dataset, split = 'train', download_mode='force_redownload')
+    #test_data = load_dataset(dataset, split = 'test', download_mode='force_redownload')
+    # want to add "test" or "train" as a column to the dataset
+    data = data.to_pandas()
 
-    # create a dataframe from the dataset
-    data = pd.DataFrame(data)
-    # create a list of names from the dataframe
     
+    # load our api's 
+    load_dotenv()
     # pinecone stuff 
     openai.api_key = os.getenv("OPENAI_API_KEY")
 
     MODEL = model
-
-    pinecone.init(api_key = os.getenv("PINECONE_API_KEY"), environment = 'gcp-starter')
-
-    if "baby-name" not in pinecone.list_indexes():
-        #
-        pinecone.create_index(name="baby-name", metric="cosine", dimension=1536)
+    PINECONE_API_KEY = os.getenv("PINECONE_API_KEY")
+    pc = Pinecone(api_key = PINECONE_API_KEY)
 
     # connect to our index
-    index = pinecone.Index("baby-name")
+    index = pc.Index(vector_db)
 
     batch_size = 32
-    for i in tqdm(range(0, len(data['names']), batch_size)):
+    for i in tqdm(range(0, len(data['Names']), batch_size)):
         print('index: ', i)
 
         # end position of batch
-        i_end = min(i + batch_size, len(data['names']))
+        i_end = min(i + batch_size, len(data['Names']))
 
         # get the batch from the dataframe
-        lines = data['names'][i:i_end].tolist()
+        lines = data['Names'][i:i_end].tolist()
 
-        years = data['year'][i:i_end]
-        sexs = data['sex'][i:i_end]
-        counts = data['count'][i:i_end]
+        years = data['Year'][i:i_end]
+        sexs = data['Sex'][i:i_end]
+        counts = data['Count'][i:i_end]
 
         # get metadata 
         metadatas = []
@@ -63,9 +59,13 @@ def load_n_embed(dataset, vector_db, model):
         ids = [str(n) for n in range(i, i_end)]
 
         # create our embeddings
-        res = openai.Embedding.create(input=lines, engine=MODEL)
-        embeds = [record['embedding'] for record in res['data']]
+        client = OpenAI()
+        def embed(text, mod_name=MODEL):
+            res = client.embeddings.create(input=text, model=mod_name)
+            doc_embeds = [r.embedding for r in res.data]
+            return doc_embeds
 
+        embeds = embed(lines, MODEL)
         # prep metadata and upsert batch
         to_upsert = zip(ids, embeds, metadatas)
 
@@ -78,9 +78,11 @@ def load_n_embed(dataset, vector_db, model):
                 # fill nan
                 # embeds[idx] = np.nan_to_num(embed)
         # upsert to index
-        index.upsert(vectors = list(to_upsert))
+        index.upsert(vectors = list(to_upsert), namespace = "baby_names")
 
     return index
 
-
+if __name__ == "__main__":
+    load_dotenv()
+    index = load_n_embed("jbrazzy/baby_names", 'bb-name', "text-embedding-3-small")
 

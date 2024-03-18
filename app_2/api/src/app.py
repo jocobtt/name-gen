@@ -11,6 +11,7 @@ import json
 from dotenv import load_dotenv
 
 from langchain_ import NameCreator
+from open_gen import OpenGen
 load_dotenv()
 
 name_creator = NameCreator()
@@ -91,7 +92,16 @@ async def NameCreator(data: LLMRequest):
     result = name_creator.create_name(name1_input, name2_input, gender_input, modelType)
     return result
 
-# @app.post("/hf_generator")
+# https://www.linkedin.com/posts/marie-stephen-leo_generativeai-llm-nlp-activity-7150478847262507008-j9mh?utm_source=share&utm_medium=member_desktop
+
+@app.post("/open_gen")
+async def OpenGen(data: LLMRequest) -> Dict[str, str]:
+    openai.api_key = os.environ.get("OPENAI_API_KEY")
+    name1_input = data.name1
+    name2_input = data.name2
+    gender_input = data.gender
+    result = OpenGen.generate_name(name1_input, name2_input, gender_input)
+    return result
 
 # https://blog.logrocket.com/deploying-fastapi-applications-to-vercel/
 # https://github.com/marcorichetta/fastapi-vercel

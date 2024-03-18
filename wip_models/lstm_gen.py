@@ -8,19 +8,19 @@ from torch.optim import Adam, lr_scheduler
 from torch.autograd import Variable 
 from transformers import BertModel, BertTokenizer
 from tqdm import tqdm
-import onnx 
 
 class RNN(nn.Module):
-    def __init__(self, hidden_size, output_size, bert_model_name='bert-base-uncased'):
+    def __init__(self, hidden_size, output_size, bert_model_name='bert-base-uncased', num_layers=2, dropout=0.5):
         super(RNN, self).__init__()
         self.hidden_size = hidden_size
+        self.num_layers = num_layers
 
         # Load pre-trained BERT model
         self.bert = BertModel.from_pretrained(bert_model_name)
         self.bert_tokenizer = BertTokenizer.from_pretrained(bert_model_name)
 
         # LSTM layer
-        self.lstm = nn.LSTM(self.bert.config.hidden_size, hidden_size)
+        self.lstm = nn.LSTM(self.bert.config.hidden_size, hidden_size, num_layers=num_layers, dropout=dropout)
         self.toProbNextLetter = nn.Linear(hidden_size, output_size)
         self.softmax = nn.LogSoftmax(dim=1)
 
@@ -37,8 +37,7 @@ class RNN(nn.Module):
         return output, hidden
 
     def initHidden(self):
-        return (torch.zeros(1, 1, self.hidden_size), torch.zeros(1, 1, self.hidden_size))
-
+        return (torch.zeros(self.num_layers, 1, self.hidden_size), torch.zeros(self.num_layers, 1, self.hidden_size))
 
 # https://pytorch.org/tutorials/intermediate/char_rnn_generation_tutorial.html
 # https://github.com/smirzaei/pytorch-generating-names-rnn

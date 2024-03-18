@@ -1,0 +1,34 @@
+name: Terraform Apply GitHub Action
+
+on:
+  # adding this to allow for manual triggering of the workflow
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'TF/**'
+      - '.github/workflows/terraform-apply.yaml'
+
+jobs:
+  terraform-apply:
+    name: Terraform Apply
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v3
+
+      # call our composite action
+      - uses: ./.github/actions/terraform-prep
+        with:
+          # gcp-access-key-id: ${{ secrets.AWS_SECRET_ACCESS_KEY_ID }}
+          # gcp-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          gcp-region: us-east1
+          tf-directory: TF
+
+      - name: Terraform Apply
+        shell: bash
+        working-directory: TF
+        run: |
+          terraform apply cluster_plan_file.plan
