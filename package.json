@@ -14,7 +14,7 @@
     "@fortawesome/free-regular-svg-icons": "^6.5.2",
     "@fortawesome/free-solid-svg-icons": "^6.5.2",
     "@fortawesome/vue-fontawesome": "^3.0.8",
-    "@huggingface/inference": "^2.7.0",
+    "@huggingface/inference": "^2.8.0",
     "vue": "^3.4.33"
   },
   "devDependencies": {
