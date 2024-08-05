@@ -4,27 +4,27 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: ⬆
   # Python
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: ⬆
   # Node.js
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: ⬆
   # Terraform 
   - package-ecosystem: "terraform"
     directory: "TF/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     commit-message:
       prefix: ⬆
