@@ -9,7 +9,7 @@ jobs:
     name: Build & push - without gcloud auth action
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Building and pushing the image
         uses: RafikFarhad/push-to-gcr-github-action@v5-rc1
         # uses: RafikFarhad/push-to-gcr-github-action@v5-rc1 # <- use this on your workflow
@@ -26,7 +26,7 @@ jobs:
     name: fastapi
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Building and pushing the image
         uses: RafikFarhad/push-to-gcr-github-action@v5-rc1
         with:
