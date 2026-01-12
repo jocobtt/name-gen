@@ -1,0 +1,92 @@
+[project]
+name = "baby-name-api"
+version = "0.1.0"
+description = "Baby Name Generator API with HuggingFace models and multiple generation methods"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [
+    { name = "Jacob Braswell", email = "jacob@example.com" }
+]
+dependencies = [
+    # FastAPI & Server
+    "fastapi>=0.109.0",
+    "uvicorn[standard]>=0.27.0",
+    "pydantic>=2.5.0",
+    "gunicorn>=21.2.0",
+    "python-dotenv>=1.0.0",
+
+    # Legacy models
+    "markovify>=0.9.4",
+
+    # LLM & ML frameworks
+    "mlflow>=2.9.0",
+    "openai>=1.10.0",
+    "langchain>=0.1.0",
+    "pinecone-client>=3.0.0",
+
+    # HuggingFace & PyTorch (for unified model)
+    "transformers>=4.36.0",
+    "torch>=2.0.0",
+    "datasets>=2.16.0",
+    "accelerate>=0.25.0",
+    "bitsandbytes>=0.41.0",
+    "peft>=0.7.0",
+    "sentencepiece>=0.1.99",
+    "protobuf>=4.25.0",
+
+    # HTTP utilities
+    "requests>=2.31.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    # Testing
+    "pytest>=7.4.0",
+    "pytest-asyncio>=0.21.0",
+    "httpx>=0.26.0",
+    "pytest-cov>=4.1.0",
+
+    # Code quality
+    "ruff>=0.1.0",
+    "black>=23.12.0",
+    "mypy>=1.8.0",
+
+    # Development tools
+    "ipython>=8.19.0",
+    "jupyter>=1.0.0",
+]
+
+training = [
+    # Additional training dependencies
+    "wandb>=0.16.0",
+    "tensorboard>=2.15.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+dev-dependencies = []
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]
+ignore = ["E501"]
+
+[tool.black]
+line-length = 120
+target-version = ['py312']
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.mypy]
+python_version = "3.12"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
