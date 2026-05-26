@@ -1,24 +1,24 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, BaseSettings
+from pydantic import BaseModel
 import uvicorn
 import pickle
-from typing import Dict, Optional, List
+from typing import Optional, List
 import os
-import openai
-import requests
-import json
 from dotenv import load_dotenv
 
-from langchain_ import NameCreator
+from agents import basic_name_agent, smart_name_agent, NameGenDeps
 from model_source.hugging_face_model import create_generator_for_api, NameGenerator
+from vector_search import VectorSearchService, get_vector_search_service
+from name_dataset import NameDataset, get_name_dataset
 load_dotenv()
-
-# Initialize legacy name creator
-name_creator = NameCreator()
 
 # Initialize HuggingFace generator (lazy loading - won't load model until first use)
 hf_generator: Optional[NameGenerator] = None
+
+# Singletons initialized on startup
+_vector_search: Optional[VectorSearchService] = None
+_name_dataset: Optional[NameDataset] = None
 
 class TextRequest(BaseModel):
     gender: Optional[str] 
@@ -27,6 +27,41 @@ class LLMRequest(BaseModel):
     gender: Optional[str]
     name1: Optional[str]
     name2: Optional[str]
+
+
+class SmartNameRequest(BaseModel):
+    gender: str
+    name1: Optional[str] = None
+    name2: Optional[str] = None
+    background1: Optional[str] = None
+    background2: Optional[str] = None
+    last_name: Optional[str] = None
+    siblings: Optional[List[str]] = []
+    traditions: Optional[str] = None
+    styles: Optional[List[str]] = []
+    length: Optional[str] = None
+    starting_letter: Optional[str] = None
+    names_to_avoid: Optional[List[str]] = []
+
+
+class SimilarNamesRequest(BaseModel):
+    query_name: str
+    sex: Optional[str] = None     # "M", "F", or None for unfiltered
+    top_k: Optional[int] = 10     # clamped to 1-50
+
+
+class SimilarNameResult(BaseModel):
+    name: str
+    sex: str
+    score: float
+    count: int
+
+
+class SimilarNamesResponse(BaseModel):
+    results: List[SimilarNameResult]
+    query_name: str
+    backend: str
+
 
 #settings = Settings()
 app = FastAPI()
@@ -38,6 +73,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+@app.on_event("startup")
+async def startup_event():
+    global _vector_search, _name_dataset
+    _vector_search = get_vector_search_service()
+    _name_dataset = get_name_dataset()
+
+
 # https://testdriven.io/blog/developing-a-single-page-app-with-fastapi-and-vuejs/
 # https://blog.logrocket.com/deploying-fastapi-applications-to-vercel/
 @app.get("/")
@@ -58,44 +100,27 @@ async def random_gen(data: TextRequest):
 
 @app.post("/llm_generator")
 async def generate(data: TextRequest):
-    openai.api_key = os.environ.get("OPENAI_API_KEY")
-    prompt = f'''Generate a baby name for a {data.gender} baby. Return a unique name, do not repeat. Limit the meaning to one sentence. Return the name in the following json format:
-    {{
-    name: "",
-    meaning: "",
-    origin: "",
-    uniqueness: 0.0,
-    }}'''
-    headers = {"Content-Type": "application/json",
-               "Authorization": "Bearer " + os.environ.get("OPENAI_API_KEY")}
-    requestOptions = {
-        "messages": [{"role": "system", "content": prompt},],
-        "model": "gpt-3.5-turbo",
-        "temperature": 0.5,
-        "max_tokens": 100,
-    }
+    prompt = f"Generate a baby name for a {data.gender} baby. Return one unique, creative name."
     try:
-        response = requests.post("https://api.openai.com/v1/chat/completions", json = requestOptions, headers = headers)
-        print("Raw response from OpenAI API:", response.json())
-        #  return as json object 
-        answer = response.json()["choices"][0]["message"]["content"]
-        print(answer)
-        parsedOutput = json.loads(answer)
-        print(parsedOutput)
-        return parsedOutput
+        result = await basic_name_agent.run(prompt)
+        return result.output.model_dump()
     except Exception as e:
         return {"error": str(e)}
 
 @app.post("/langchain_generator")
 async def langchain_name_generator(data: LLMRequest):
-    """Legacy LangChain-based name generator using OpenAI GPT-3.5"""
-    openai.api_key = os.environ.get("OPENAI_API_KEY")
-    name1_input = data.name1
-    name2_input = data.name2
-    gender_input = data.gender
-    modelType = "gpt-3.5-turbo"
-    result = name_creator.create_name(name1_input, name2_input, gender_input, modelType)
-    return result
+    """Name generator from parent context (formerly LangChain, now pydantic-ai)."""
+    parts = [f"Generate a baby name for a {data.gender} baby."]
+    if data.name1 or data.name2:
+        parents = " and ".join(filter(None, [data.name1, data.name2]))
+        parts.append(f"The parents' names are {parents}.")
+        parts.append("Avoid names that sound similar to the parents' names.")
+    parts.append("Be creative and vary the cultural origin.")
+    try:
+        result = await basic_name_agent.run(" ".join(parts))
+        return result.output.model_dump()
+    except Exception as e:
+        return {"error": str(e)}
 
 # ============================================================================
 # NEW: HuggingFace Model Endpoints (Qwen/Llama/Mistral with 4-bit quantization)
@@ -223,6 +248,83 @@ async def huggingface_generator_simple(data: LLMRequest):
     except Exception as e:
         return {"name": f"Error: {str(e)}", "error": str(e)}
 
+
+
+@app.post("/similar_names", response_model=SimilarNamesResponse)
+async def similar_names(data: SimilarNamesRequest):
+    top_k = max(1, min(data.top_k or 10, 50))
+    sex_filter = data.sex.upper() if data.sex else None
+    try:
+        results = _vector_search.search(data.query_name, sex_filter, top_k)
+        return SimilarNamesResponse(
+            results=[SimilarNameResult(name=r.name, sex=r.sex, score=r.score, count=r.count) for r in results],
+            query_name=data.query_name,
+            backend=os.environ.get("VECTOR_BACKEND", "opensearch"),
+        )
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def build_smart_prompt(data: SmartNameRequest) -> str:
+    sections = [f"Baby's gender: {data.gender}"]
+
+    parents = []
+    if data.name1:
+        p = data.name1 + (f" ({data.background1} background)" if data.background1 else "")
+        parents.append(p)
+    if data.name2:
+        p = data.name2 + (f" ({data.background2} background)" if data.background2 else "")
+        parents.append(p)
+    if parents:
+        sections.append("Parents: " + " and ".join(parents))
+
+    if data.last_name:
+        sections.append(f"Family last name: {data.last_name}")
+    if data.siblings:
+        sections.append(f"Siblings: {', '.join(data.siblings)}")
+    if data.traditions:
+        sections.append(f"Naming traditions: {data.traditions}")
+
+    prefs = []
+    if data.styles:
+        prefs.append("Style: " + ", ".join(data.styles))
+    if data.length:
+        prefs.append(f"Length: {data.length}")
+    if data.starting_letter:
+        prefs.append(f"Must start with: {data.starting_letter.upper()}")
+    if prefs:
+        sections.append("Preferences: " + "; ".join(prefs))
+
+    if data.names_to_avoid:
+        sections.append("Avoid these names: " + ", ".join(data.names_to_avoid))
+
+    context = "\n".join(f"- {s}" for s in sections)
+
+    constraints = []
+    if data.last_name:
+        constraints.append(f"The full name must flow naturally with the last name '{data.last_name}' and the initials should not spell anything unfortunate.")
+    if data.siblings:
+        sib_list = ", ".join(data.siblings)
+        constraints.append(f"The name must be clearly distinct from siblings ({sib_list}) — avoid rhyming or sharing a first letter.")
+    constraints_text = "\n".join(f"- {c}" for c in constraints) if constraints else "- None"
+
+    return f"""FAMILY CONTEXT:
+{context}
+
+HARD CONSTRAINTS:
+{constraints_text}
+
+Based on this specific family's context, suggest one perfect baby name. Avoid generic choices — the name should genuinely reflect this family's heritage, preferences, and situation."""
+
+
+@app.post("/smart_generator")
+async def smart_name_generator(data: SmartNameRequest):
+    try:
+        deps = NameGenDeps(vector_search=_vector_search, dataset=_name_dataset)
+        result = await smart_name_agent.run(build_smart_prompt(data), deps=deps)
+        return result.output.model_dump()
+    except Exception as e:
+        return {"error": str(e)}
 
 
 def generate_name_5(gender):

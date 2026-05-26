@@ -50,6 +50,68 @@ services:
       retries: 3
       start_period: 5s
 
+  # OpenSearch Vector DB (local dev — replaces Pinecone to avoid per-query costs)
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: name-opensearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - plugins.security.disabled=true
+      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "9200:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    networks:
+      - name-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE 'green|yellow'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  # One-shot seeding container — run manually with:
+  #   docker-compose --profile seed run --rm seed-opensearch
+  seed-opensearch:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: name-seed
+    command: ["python", "src/scripts/seed_opensearch.py", "--verify"]
+    environment:
+      - OPENSEARCH_URL=http://opensearch:9200
+      - OPENSEARCH_INDEX=baby_names
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - name-network
+    profiles:
+      - seed
+
   # Backend API Service
   name-api:
     build:
@@ -88,6 +150,11 @@ services:
       - REDIS_PORT=6379
       - REDIS_DB=0
 
+      # Vector search (opensearch for local, pinecone for prod)
+      - VECTOR_BACKEND=${VECTOR_BACKEND:-opensearch}
+      - OPENSEARCH_URL=http://opensearch:9200
+      - OPENSEARCH_INDEX=baby_names
+
     # Networks - use bridge network to connect to Redis
     networks:
       - name-network
@@ -96,9 +163,11 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-    # Depends on Redis
+    # Depends on Redis and OpenSearch
     depends_on:
       redis:
+        condition: service_healthy
+      opensearch:
         condition: service_healthy
 
     # Volumes for logs
@@ -182,4 +251,6 @@ networks:
 
 volumes:
   redis-data:
+    driver: local
+  opensearch-data:
     driver: local
