@@ -150,6 +150,24 @@
         </v-card-text>
       </v-card>
 
+      <!-- Shortlist -->
+      <v-card v-if="likedNames.length" class="mb-6" variant="tonal" color="primary">
+        <v-card-title class="text-subtitle-1">Your Shortlist</v-card-title>
+        <v-card-text>
+          <v-chip
+            v-for="name in likedNames"
+            :key="name"
+            closable
+            @click:close="toggleLike(name)"
+            color="primary"
+            class="ma-1"
+          >{{ name }}</v-chip>
+          <div class="text-caption text-medium-emphasis mt-2">
+            These names will influence the next generation — click × to remove.
+          </div>
+        </v-card-text>
+      </v-card>
+
       <div class="text-center mb-8">
         <v-btn
           color="primary"
@@ -183,8 +201,8 @@
             Nickname: {{ candidate.nickname }}
           </v-card-subtitle>
 
-          <!-- Score bar -->
-          <div class="px-6 pb-2">
+          <!-- Score bar + breakdown -->
+          <div class="px-6 pb-3">
             <div class="d-flex justify-space-between text-caption text-medium-emphasis mb-1">
               <span>FIT SCORE</span>
               <span>{{ Math.round(candidate.score * 100) }}%</span>
@@ -192,9 +210,26 @@
             <v-progress-linear
               :model-value="candidate.score * 100"
               :color="i === 0 ? 'primary' : 'secondary'"
-              rounded
-              height="6"
+              rounded height="6" class="mb-3"
             />
+            <div v-if="candidate.score_breakdown" class="score-breakdown">
+              <div
+                v-for="(label, key) in scoreLabels"
+                :key="key"
+                class="d-flex align-center mb-1"
+              >
+                <span class="text-caption text-medium-emphasis score-label">{{ label }}</span>
+                <v-progress-linear
+                  :model-value="candidate.score_breakdown[key] * 100"
+                  color="grey-lighten-1"
+                  rounded height="4"
+                  class="flex-grow-1 mx-2"
+                />
+                <span class="text-caption text-medium-emphasis">
+                  {{ Math.round(candidate.score_breakdown[key] * 100) }}%
+                </span>
+              </div>
+            </div>
           </div>
 
           <v-divider />
@@ -226,9 +261,17 @@
             </div>
           </v-card-text>
 
-          <v-card-actions v-if="i === 0" class="justify-center pb-4">
-            <v-btn variant="tonal" @click="generateName" :loading="loading">Generate Another</v-btn>
-            <v-btn variant="tonal" color="secondary" @click="findSimilar(candidate.name)" :loading="similarLoading">
+          <v-card-actions class="justify-center pb-4">
+            <v-btn
+              :icon="likedNames.includes(candidate.name) ? 'mdi-heart' : 'mdi-heart-outline'"
+              :color="likedNames.includes(candidate.name) ? 'red' : ''"
+              @click="toggleLike(candidate.name)"
+              variant="text"
+            />
+            <v-btn v-if="i === 0" variant="tonal" @click="generateName" :loading="loading">
+              Generate Another
+            </v-btn>
+            <v-btn v-if="i === 0" variant="tonal" color="secondary" @click="findSimilar(candidate.name)" :loading="similarLoading">
               Find Similar Names
             </v-btn>
           </v-card-actions>
@@ -270,6 +313,10 @@ import axios from "axios";
 
 export default {
   name: "LLMModel",
+  mounted() {
+    const saved = localStorage.getItem("likedNames");
+    if (saved) this.likedNames = JSON.parse(saved);
+  },
   data() {
     return {
       loading: false,
@@ -278,6 +325,8 @@ export default {
       candidates: [],
       similarNames: [],
       similarQuery: "",
+      likedNames: [],
+      scoreLabels: { trend: "Trend", length: "Length", letter: "Starting Letter", style: "Style" },
       form: {
         gender: "girl",
         name1: "",
@@ -314,6 +363,7 @@ export default {
           length: this.form.length || null,
           starting_letter: this.form.startingLetter || null,
           names_to_avoid: this.form.namesToAvoid,
+          liked_names: this.likedNames,
         };
         const response = await axios.post("/smart_generator", payload);
         if (response.data.error) {
@@ -351,6 +401,16 @@ export default {
     exploreSimilar(name) {
       this.findSimilar(name);
     },
+
+    toggleLike(name) {
+      const idx = this.likedNames.indexOf(name);
+      if (idx === -1) {
+        this.likedNames.push(name);
+      } else {
+        this.likedNames.splice(idx, 1);
+      }
+      localStorage.setItem("likedNames", JSON.stringify(this.likedNames));
+    },
   },
 };
 </script>
@@ -386,5 +446,13 @@ h1 {
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
+}
+
+.score-label {
+  min-width: 100px;
+}
+
+.score-breakdown {
+  opacity: 0.8;
 }
 </style>

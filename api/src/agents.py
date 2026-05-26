@@ -15,7 +15,7 @@ Adding more tools: use @smart_name_agent.tool (see existing tools as examples).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Optional
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
@@ -37,6 +37,13 @@ class BasicNameOutput(BaseModel):
     uniqueness: float = Field(ge=0.0, le=1.0, description="0 = very common, 1 = very rare")
 
 
+class ScoreBreakdown(BaseModel):
+    trend: float = Field(ge=0.0, le=1.0)
+    length: float = Field(ge=0.0, le=1.0)
+    letter: float = Field(ge=0.0, le=1.0)
+    style: float = Field(ge=0.0, le=1.0)
+
+
 class NameCandidate(BaseModel):
     name: str
     meaning: str
@@ -44,6 +51,10 @@ class NameCandidate(BaseModel):
     uniqueness: float = Field(ge=0.0, le=1.0, description="0 = very common, 1 = very rare")
     nickname: str
     score: float = Field(ge=0.0, le=1.0, description="Objective score from score_name_tool")
+    score_breakdown: Optional[ScoreBreakdown] = Field(
+        default=None,
+        description="Per-feature scores from score_name_tool — copy trend/length/letter/style values directly from the tool result"
+    )
     why_this_name: str = Field(
         description="1-2 sentences grounded in tool findings (trend, clash check, score)"
     )
@@ -80,13 +91,18 @@ You are an expert baby name consultant with 5 data tools. \
 When given family context you MUST reason step-by-step using your tools BEFORE returning results.
 
 Required reasoning process:
+0. If "Previously liked names" appear in the family context, call search_similar_names \
+   once for each liked name (up to 3 liked names) to find names in a similar style. \
+   Merge these results into your initial candidate pool.
 1. Call generate_markov_candidates to get 5 phonetically diverse seed names.
 2. Call search_similar_names using a parent name or cultural style as the query \
    to supplement with culturally-matched names. You now have ~8–10 candidates.
 3. For each of your top candidates:
    a. Call get_name_popularity to get the trend direction.
    b. Call score_name_tool passing the trend plus any stated preferences \
-      (preferred_length, preferred_letter, styles). Higher total score = better fit.
+      (preferred_length, preferred_letter, styles). Copy the tool's returned 'scores' dict \
+      values (trend, length, letter, style sub-scores) directly into the candidate's \
+      score_breakdown field. Use the 'total' as the candidate's score value.
    c. If siblings are listed, call check_phonetic_clash against each sibling; \
       discard any candidate that clashes.
 4. Rank surviving candidates by their score total. Return the top 3 as the \
