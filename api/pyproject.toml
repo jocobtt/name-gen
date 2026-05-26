@@ -19,9 +19,8 @@ dependencies = [
     "markovify>=0.9.4",
 
     # LLM & ML frameworks
-    "mlflow>=2.9.0",
     "openai>=1.10.0",
-    "langchain>=0.1.0",
+    "pydantic-ai>=1.0.0",
     "pinecone-client>=3.0.0",
 
     # HuggingFace & PyTorch (for unified model)
@@ -36,6 +35,13 @@ dependencies = [
 
     # HTTP utilities
     "requests>=2.31.0",
+
+    # Vector search
+    "opensearch-py>=2.4.0",
+    "sentence-transformers>=2.7.0",
+
+    # Phonetic similarity (used by check_phonetic_clash tool)
+    "jellyfish>=1.0.0",
 ]
 
 [project.optional-dependencies]

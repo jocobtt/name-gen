@@ -60,6 +60,9 @@ ENV HF_HOME=/work/.cache/huggingface
 # Create cache directory for HuggingFace models
 RUN mkdir -p /work/.cache/huggingface
 
+# Pre-download sentence-transformers model to avoid cold-start delay on first search
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
+
 # Expose API port
 EXPOSE 8000
 
