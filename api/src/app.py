@@ -42,6 +42,7 @@ class SmartNameRequest(BaseModel):
     length: Optional[str] = None
     starting_letter: Optional[str] = None
     names_to_avoid: Optional[List[str]] = []
+    liked_names: Optional[List[str]] = []
 
 
 class SimilarNamesRequest(BaseModel):
@@ -297,6 +298,12 @@ def build_smart_prompt(data: SmartNameRequest) -> str:
 
     if data.names_to_avoid:
         sections.append("Avoid these names: " + ", ".join(data.names_to_avoid))
+
+    if data.liked_names:
+        sections.append(
+            "Previously liked names (use each as a seed query for search_similar_names): "
+            + ", ".join(data.liked_names)
+        )
 
     context = "\n".join(f"- {s}" for s in sections)
 
