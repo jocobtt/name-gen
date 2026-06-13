@@ -1,31 +1,24 @@
 services:
-  # Redis Cache Service
-  redis:
-    image: redis:7-alpine
-    container_name: name-redis
+  # PostgreSQL — persistent preferences storage
+  postgres:
+    image: postgres:16-alpine
+    container_name: name-postgres
     restart: unless-stopped
-
-    # Port mapping
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-namegen}
     ports:
-      - "6379:6379"
-
-    # Command with persistence and memory optimization
-    command: >
-      redis-server
-      --appendonly yes
-      --appendfsync everysec
-      --maxmemory 256mb
-      --maxmemory-policy allkeys-lru
-
-    # Volumes for persistence
+      - "5432:5432"
     volumes:
-      - redis-data:/data
-
-    # Networks
+      - postgres-data:/var/lib/postgresql/data
     networks:
       - name-network
-
-    # Resource limits
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     deploy:
       resources:
         limits:
@@ -35,21 +28,6 @@ services:
           cpus: '0.1'
           memory: 64M
 
-    # Logging
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "5m"
-        max-file: "2"
-
-    # Healthcheck
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
-
   # OpenSearch Vector DB (local dev — replaces Pinecone to avoid per-query costs)
   opensearch:
     image: opensearchproject/opensearch:2.13.0
@@ -58,7 +36,8 @@ services:
     environment:
       - discovery.type=single-node
       - plugins.security.disabled=true
-      - OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+      - OPENSEARCH_JAVA_OPTS=-Xms256m -Xmx256m
       - bootstrap.memory_lock=true
     ulimits:
       memlock:
@@ -100,7 +79,7 @@ services:
       context: ./api
       dockerfile: Dockerfile
     container_name: name-seed
-    command: ["python", "src/scripts/seed_opensearch.py", "--verify"]
+    command: ["python", "scripts/seed_opensearch.py", "--verify"]
     environment:
       - OPENSEARCH_URL=http://opensearch:9200
       - OPENSEARCH_INDEX=baby_names
@@ -145,15 +124,15 @@ services:
       - GIT_MCP_LOG_LEVEL=${GIT_MCP_LOG_LEVEL:-info}
       - NODE_ENV=production
 
-      # Redis connection
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - REDIS_DB=0
-
       # Vector search (opensearch for local, pinecone for prod)
       - VECTOR_BACKEND=${VECTOR_BACKEND:-opensearch}
       - OPENSEARCH_URL=http://opensearch:9200
       - OPENSEARCH_INDEX=baby_names
+
+      # Database (override .env so container uses internal hostname)
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@name-postgres:5432/${POSTGRES_DB:-namegen}
+
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
 
     # Networks - use bridge network to connect to Redis
     networks:
@@ -163,12 +142,12 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-    # Depends on Redis and OpenSearch
+    # Depends on Redis, OpenSearch, and Postgres
     depends_on:
-      redis:
+      postgres:
         condition: service_healthy
       opensearch:
-        condition: service_healthy
+        condition: service_started
 
     # Volumes for logs
     volumes:
@@ -199,7 +178,7 @@ services:
       retries: 3
       start_period: 40s
 
-  # Frontend Service
+  # Frontend Service (Next.js)
   name-frontend:
     build:
       context: ./frontend
@@ -209,7 +188,10 @@ services:
 
     # Ports - expose to host
     ports:
-      - "${FRONTEND_PORT:-3000}:80"
+      - "${FRONTEND_PORT:-3000}:3000"
+
+    environment:
+      - API_URL=http://name-api:8000
 
     # Depends on backend
     depends_on:
@@ -239,18 +221,18 @@ services:
 
     # Healthcheck
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost/health"]
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000"]
       interval: 30s
       timeout: 3s
       retries: 3
-      start_period: 5s
+      start_period: 15s
 
 networks:
   name-network:
     driver: bridge
 
 volumes:
-  redis-data:
+  postgres-data:
     driver: local
   opensearch-data:
     driver: local

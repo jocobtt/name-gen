@@ -18,6 +18,9 @@ class VectorSearchService(Protocol):
     def search(self, query: str, sex: Optional[str], top_k: int) -> list[SimilarName]:
         ...
 
+    def get_embedding(self, text: str) -> list[float]:
+        ...
+
 
 # ---------------------------------------------------------------------------
 # OpenSearch backend  (local dev, free — sentence-transformers + HNSW/faiss)
@@ -44,36 +47,36 @@ class OpenSearchSearchService:
         )
         self._model = SentenceTransformer("all-MiniLM-L6-v2")
 
+    def get_embedding(self, text: str) -> list[float]:
+        self._ensure_ready()
+        return self._model.encode(text).tolist()
+
     def search(self, query: str, sex: Optional[str], top_k: int) -> list[SimilarName]:
         self._ensure_ready()
         vector = self._model.encode(query).tolist()
 
+        # NMSLIB engine doesn't support inline knn filters — fetch extra and post-filter.
+        fetch_k = top_k * 4 if sex else top_k
         body: dict = {
-            "size": top_k,
-            "query": {
-                "knn": {
-                    "embedding": {
-                        "vector": vector,
-                        "k": top_k,
-                    }
-                }
-            },
+            "size": fetch_k,
+            "query": {"knn": {"embedding": {"vector": vector, "k": fetch_k}}},
             "_source": ["name", "sex", "count"],
         }
-
-        if sex:
-            body["post_filter"] = {"term": {"sex": sex}}
 
         resp = self._client.search(index=self._index, body=body)
         results = []
         for hit in resp["hits"]["hits"]:
             src = hit["_source"]
+            if sex and src.get("sex") != sex:
+                continue
             results.append(SimilarName(
                 name=src["name"],
                 sex=src["sex"],
                 score=float(hit["_score"]),
                 count=int(src.get("count", 0)),
             ))
+            if len(results) >= top_k:
+                break
         return results
 
 
@@ -105,6 +108,10 @@ class PineconeSearchService:
             model="text-embedding-3-small",
         )
         return resp.data[0].embedding
+
+    def get_embedding(self, text: str) -> list[float]:
+        self._ensure_ready()
+        return self._embed(text)
 
     def search(self, query: str, sex: Optional[str], top_k: int) -> list[SimilarName]:
         self._ensure_ready()
