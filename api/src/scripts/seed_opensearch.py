@@ -42,8 +42,8 @@ INDEX_MAPPING = {
                 "dimension": 384,
                 "method": {
                     "name": "hnsw",
-                    "space_type": "cosine",
-                    "engine": "faiss",
+                    "space_type": "cosinesimil",
+                    "engine": "nmslib",
                     "parameters": {"ef_construction": 128, "m": 16},
                 },
             },
@@ -56,7 +56,7 @@ def wait_for_opensearch(client, retries: int = 20, delay: float = 3.0) -> None:
     print(f"Waiting for OpenSearch at {client.transport.hosts}...")
     for attempt in range(retries):
         try:
-            health = client.cluster.health(wait_for_status="yellow", timeout="5s")
+            health = client.cluster.health(wait_for_status="yellow")
             print(f"OpenSearch ready — status: {health['status']}")
             return
         except Exception as exc:

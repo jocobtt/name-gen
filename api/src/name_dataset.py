@@ -16,6 +16,7 @@ import pandas as pd
 class NameDataset:
     def __init__(self) -> None:
         self._df: Optional[pd.DataFrame] = None  # loaded lazily
+        self._trend_cache: dict[tuple, dict] = {}
 
     def _ensure_loaded(self) -> None:
         if self._df is not None:
@@ -28,6 +29,18 @@ class NameDataset:
             raw.groupby(["Names", "Sex", "Year"], as_index=False)
             .agg(count=("Count", "sum"))
         )
+
+    def get_popular_names(self, sex: str, top_n: int = 30) -> list[str]:
+        """Return the top N most-used names for the given sex, by total historical count."""
+        self._ensure_loaded()
+        sex_upper = sex.strip().upper()
+        agg = (
+            self._df[self._df["Sex"].str.upper() == sex_upper]
+            .groupby("Names", as_index=False)["count"].sum()
+            .sort_values("count", ascending=False)
+            .head(top_n)
+        )
+        return agg["Names"].tolist()
 
     def get_trend(self, name: str, sex: str) -> dict:
         """Return popularity trend data for a given name and sex.
@@ -47,6 +60,10 @@ class NameDataset:
 
         name_title = name.strip().title()
         sex_upper = sex.strip().upper()
+
+        cache_key = (name_title, sex_upper)
+        if cache_key in self._trend_cache:
+            return self._trend_cache[cache_key]
 
         subset = self._df[
             (self._df["Names"].str.title() == name_title)
@@ -93,7 +110,7 @@ class NameDataset:
             else:
                 trend = "stable"
 
-        return {
+        result = {
             "name": name_title,
             "sex": sex_upper,
             "total_count": total_count,
@@ -102,6 +119,8 @@ class NameDataset:
             "trend": trend,
             "recent_count": recent_count,
         }
+        self._trend_cache[cache_key] = result
+        return result
 
 
 _instance: Optional[NameDataset] = None

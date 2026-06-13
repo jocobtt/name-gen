@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from datetime import datetime, timezone
+
+from sqlmodel import Field, Session, SQLModel, create_engine, select
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://postgres:postgres@localhost:5432/namegen",
+)
+
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+
+
+# ---------------------------------------------------------------------------
+# Models
+# ---------------------------------------------------------------------------
+
+class UserSession(SQLModel, table=True):
+    __tablename__ = "user_sessions"
+
+    id: str = Field(
+        default_factory=lambda: str(uuid.uuid4()), primary_key=True
+    )
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
+class LikedName(SQLModel, table=True):
+    __tablename__ = "liked_names"
+
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: str = Field(foreign_key="user_sessions.id", index=True)
+    name: str = Field(max_length=100)
+    added_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
+class RejectedName(SQLModel, table=True):
+    __tablename__ = "rejected_names"
+
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: str = Field(foreign_key="user_sessions.id", index=True)
+    name: str = Field(max_length=100)
+    added_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
+class SessionPreferences(SQLModel, table=True):
+    __tablename__ = "session_preferences"
+
+    session_id: str = Field(primary_key=True, foreign_key="user_sessions.id")
+    preferences_json: str
+    updated_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
+class NamePoolEntry(SQLModel, table=True):
+    __tablename__ = "name_pool"
+
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: str = Field(foreign_key="user_sessions.id", index=True)
+    name: str = Field(max_length=100)
+    meaning: str
+    origin: str = Field(max_length=100)
+    uniqueness: float
+    nickname: str = Field(max_length=100)
+    score: float
+    score_breakdown_json: str   # JSON-serialized ScoreBreakdown dict
+    why_this_name: str
+    shown: bool = Field(default=False, index=True)
+    generation_run: int = Field(default=0)  # 0=first generation, 1=background refill
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def create_tables() -> None:
+    SQLModel.metadata.create_all(engine)
+
+
+def get_db():
+    with Session(engine) as session:
+        yield session
+
+
+def get_or_create_session(db: Session, session_id: str) -> UserSession:
+    row = db.get(UserSession, session_id)
+    if row is None:
+        row = UserSession(id=session_id)
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return row
+
+
+def get_liked_names(db: Session, session_id: str) -> list[str]:
+    rows = db.exec(
+        select(LikedName)
+        .where(LikedName.session_id == session_id)
+        .order_by(LikedName.added_at)
+    ).all()
+    return [r.name for r in rows]
+
+
+def add_liked_name(db: Session, session_id: str, name: str) -> None:
+    exists = db.exec(
+        select(LikedName).where(
+            LikedName.session_id == session_id, LikedName.name == name
+        )
+    ).first()
+    if not exists:
+        db.add(LikedName(session_id=session_id, name=name))
+        db.commit()
+
+
+def remove_liked_name(db: Session, session_id: str, name: str) -> None:
+    row = db.exec(
+        select(LikedName).where(
+            LikedName.session_id == session_id, LikedName.name == name
+        )
+    ).first()
+    if row:
+        db.delete(row)
+        db.commit()
+
+
+def get_rejected_names(db: Session, session_id: str) -> list[str]:
+    rows = db.exec(
+        select(RejectedName)
+        .where(RejectedName.session_id == session_id)
+        .order_by(RejectedName.added_at)
+    ).all()
+    return [r.name for r in rows]
+
+
+def add_rejected_name(db: Session, session_id: str, name: str) -> None:
+    exists = db.exec(
+        select(RejectedName).where(
+            RejectedName.session_id == session_id, RejectedName.name == name
+        )
+    ).first()
+    if not exists:
+        db.add(RejectedName(session_id=session_id, name=name))
+        db.commit()
+
+
+def remove_rejected_name(db: Session, session_id: str, name: str) -> None:
+    row = db.exec(
+        select(RejectedName).where(
+            RejectedName.session_id == session_id, RejectedName.name == name
+        )
+    ).first()
+    if row:
+        db.delete(row)
+        db.commit()
+
+
+def upsert_session_preferences(db: Session, session_id: str, prefs: dict) -> None:
+    row = db.get(SessionPreferences, session_id)
+    if row is None:
+        db.add(SessionPreferences(
+            session_id=session_id,
+            preferences_json=json.dumps(prefs),
+        ))
+    else:
+        row.preferences_json = json.dumps(prefs)
+        row.updated_at = datetime.now(timezone.utc)
+        db.add(row)
+    db.commit()
+
+
+def get_session_preferences(db: Session, session_id: str) -> dict | None:
+    row = db.get(SessionPreferences, session_id)
+    if row is None:
+        return None
+    return json.loads(row.preferences_json)
+
+
+# ---------------------------------------------------------------------------
+# Name pool CRUD
+# ---------------------------------------------------------------------------
+
+def save_pool_entries(db: Session, session_id: str, candidates: list, generation_run: int = 0) -> int:
+    """Persist LLM-generated candidates to the pool. Skips names already in pool or rejected."""
+    existing = set(db.exec(
+        select(NamePoolEntry.name).where(NamePoolEntry.session_id == session_id)
+    ).all())
+    rejected = set(get_rejected_names(db, session_id))
+    exclude = existing | rejected
+
+    inserted = 0
+    for c in candidates:
+        if c.name in exclude:
+            continue
+        bd = c.score_breakdown.model_dump() if c.score_breakdown else {}
+        db.add(NamePoolEntry(
+            session_id=session_id,
+            name=c.name,
+            meaning=c.meaning,
+            origin=c.origin,
+            uniqueness=c.uniqueness,
+            nickname=c.nickname,
+            score=c.score,
+            score_breakdown_json=json.dumps(bd),
+            why_this_name=c.why_this_name,
+            generation_run=generation_run,
+        ))
+        inserted += 1
+    if inserted:
+        db.commit()
+    return inserted
+
+
+def pop_unshown_entries(db: Session, session_id: str, count: int) -> list[NamePoolEntry]:
+    """Fetch up to `count` unshown pool entries and mark them shown in one transaction."""
+    rows = db.exec(
+        select(NamePoolEntry)
+        .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == False)  # noqa: E712
+        .order_by(NamePoolEntry.generation_run, NamePoolEntry.id)
+        .limit(count)
+    ).all()
+    for row in rows:
+        row.shown = True
+        db.add(row)
+    if rows:
+        db.commit()
+    return list(rows)
+
+
+def count_unshown_entries(db: Session, session_id: str) -> int:
+    """Count unshown pool entries remaining for a session."""
+    return len(db.exec(
+        select(NamePoolEntry.id)
+        .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == False)  # noqa: E712
+    ).all())
