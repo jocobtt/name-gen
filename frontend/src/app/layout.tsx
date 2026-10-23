@@ -17,6 +17,9 @@ export const metadata: Metadata = {
   description: "AI-powered baby name generator with cultural context, sibling matching, and trend analysis.",
 };
 
+// Follow the OS light/dark setting. Runs before first paint to avoid a white flash.
+const THEME_SCRIPT = `(function(){var m=window.matchMedia("(prefers-color-scheme: dark)");function a(){document.documentElement.classList.toggle("dark",m.matches)}a();m.addEventListener("change",a)})()`;
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -25,8 +28,12 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="min-h-full flex flex-col">{children}</body>
     </html>
   );

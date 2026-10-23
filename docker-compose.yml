@@ -116,13 +116,6 @@ services:
       - LOG_FORMAT=${LOG_FORMAT:-json}  # Use JSON logs in production
       - APP_ENV=${APP_ENV:-production}
 
-      # Git MCP Server (runs in same container)
-      - GIT_MCP_API_KEY=${GIT_MCP_API_KEY}
-      - GIT_MCP_ALLOWED_REPOS=/app
-      - GIT_MCP_CACHE_ENABLED=${GIT_MCP_CACHE_ENABLED:-true}
-      - GIT_MCP_CACHE_TTL=${GIT_MCP_CACHE_TTL:-60}
-      - GIT_MCP_LOG_LEVEL=${GIT_MCP_LOG_LEVEL:-info}
-      - NODE_ENV=production
 
       # Vector search (opensearch for local, pinecone for prod)
       - VECTOR_BACKEND=${VECTOR_BACKEND:-opensearch}
@@ -138,9 +131,9 @@ services:
     networks:
       - name-network
 
-    # Extra hosts to access Ollama on host machine
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    # Ollama runs on the host. Docker Desktop (Mac/Windows) provides host.docker.internal itself;
+    # overriding it with host-gateway makes a loopback-only Ollama unreachable. On Linux, add:
+    #   extra_hosts: ["host.docker.internal:host-gateway"]
 
     # Depends on Redis, OpenSearch, and Postgres
     depends_on:
@@ -152,16 +145,17 @@ services:
     # Volumes for logs
     volumes:
       - ./logs:/app/logs
+      - hf-cache:/work/.cache/huggingface
 
     # Resource limits
     deploy:
       resources:
         limits:
           cpus: '2'
-          memory: 1G
+          memory: 2G      # torch + embedding model + name data use ~850 MiB before any request
         reservations:
           cpus: '0.5'
-          memory: 512M
+          memory: 1G
 
     # Logging
     logging:
@@ -176,7 +170,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 40s
+      start_period: 10m   # first boot seeds ~95k names into OpenSearch (took ~4.5 min); no failures count meanwhile
 
   # Frontend Service (Next.js)
   name-frontend:
@@ -232,6 +226,8 @@ networks:
     driver: bridge
 
 volumes:
+  hf-cache:
+    driver: local
   postgres-data:
     driver: local
   opensearch-data:

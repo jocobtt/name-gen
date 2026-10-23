@@ -7,7 +7,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
+  --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -49,23 +49,23 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
+  --background: oklch(0.953 0.02 277);
+  --foreground: oklch(0.17 0.03 277);
+  --card: oklch(0.996 0.003 277);
   --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
+  --popover: oklch(0.996 0.003 277);
+  --popover-foreground: oklch(0.17 0.03 277);
   --primary: oklch(0.585 0.233 277);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.96 0.012 277);
+  --secondary: oklch(0.93 0.03 277);
   --secondary-foreground: oklch(0.35 0.08 277);
-  --muted: oklch(0.96 0.006 277);
-  --muted-foreground: oklch(0.52 0.04 277);
-  --accent: oklch(0.94 0.025 277);
+  --muted: oklch(0.935 0.016 277);
+  --muted-foreground: oklch(0.47 0.045 277);
+  --accent: oklch(0.91 0.045 277);
   --accent-foreground: oklch(0.35 0.08 277);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.914 0.012 277);
-  --input: oklch(0.914 0.012 277);
+  --border: oklch(0.87 0.025 277);
+  --input: oklch(0.84 0.03 277);
   --ring: oklch(0.585 0.233 277);
   --chart-1: oklch(0.585 0.233 277);
   --chart-2: oklch(0.72 0.19 310);
@@ -123,8 +123,36 @@
   }
   body {
     @apply bg-background text-foreground;
+    /* soft indigo glow behind the header so the page isn't a flat sheet */
+    background-image:
+      radial-gradient(70rem 28rem at 50% -8rem, oklch(0.86 0.09 277 / 0.55), transparent 70%),
+      radial-gradient(40rem 22rem at 90% 30%, oklch(0.9 0.07 310 / 0.35), transparent 70%);
+    background-repeat: no-repeat;
+    background-attachment: fixed;
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* Lift every card off the tinted page (layered so Tailwind shadow utilities still win) */
+@layer components {
+  .bg-card {
+    box-shadow:
+      0 1px 2px oklch(0.3 0.05 277 / 0.06),
+      0 10px 28px -14px oklch(0.4 0.12 277 / 0.22);
+  }
+}
+
+/* Dark mode: deeper glow and shadows (the light-mode gradient would read as bright blotches) */
+.dark body {
+  background-image:
+    radial-gradient(70rem 28rem at 50% -8rem, oklch(0.34 0.13 277 / 0.55), transparent 70%),
+    radial-gradient(40rem 22rem at 90% 30%, oklch(0.3 0.1 310 / 0.35), transparent 70%);
+}
+
+@layer components {
+  .dark .bg-card {
+    box-shadow: 0 10px 28px -14px oklch(0 0 0 / 0.6);
   }
 }

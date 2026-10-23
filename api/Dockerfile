@@ -1,86 +1,53 @@
-# ============================================================================
-# Baby Name Generator API - Multi-stage Dockerfile with UV
-# ============================================================================
-# Benefits of UV:
-# - 10-100x faster than pip
-# - Deterministic dependency resolution
-# - Smaller Docker image size
-# - Better caching with lockfile
-# ============================================================================
+# Baby Name Generator API
+#
+# Layer order is chosen so the slow things are rebuilt rarely:
+#   1. dependencies (only when pyproject.toml / uv.lock change), installed from the lockfile
+#   2. model + dataset downloads (only when this file changes)
+#   3. application source (every code change; the only cheap layer)
 
-# Stage 1: Builder - Install dependencies with UV
-FROM python:3.12-slim as builder
-
-# Install UV package manager
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
-
-# g++ required to compile fasttext from source
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends g++ && \
-    rm -rf /var/lib/apt/lists/*
-
-# Set working directory
-WORKDIR /work
-
-# Copy dependency files
-COPY pyproject.toml .
-COPY .python-version .
-
-# Install dependencies into /opt/venv using UV
-# UV will read pyproject.toml and create a virtual environment
-RUN uv venv /opt/venv && \
-    . /opt/venv/bin/activate && \
-    uv pip install -r pyproject.toml
-
-# Stage 2: Runtime - Minimal image with only dependencies and code
 FROM python:3.12-slim
 
-# Install runtime dependencies (if needed for PyTorch/transformers)
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_CACHE_DIR=/tmp/uv-cache \
+    PATH="/opt/venv/bin:$PATH" \
+    HF_HOME=/work/.cache/huggingface
+
+# libgomp: OpenMP runtime used by torch / scikit-learn
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-    libgomp1 \
-    && rm -rf /var/lib/apt/lists/*
+    apt-get install -y --no-install-recommends libgomp1 && \
+    rm -rf /var/lib/apt/lists/*
 
-# Copy virtual environment from builder
-COPY --from=builder /opt/venv /opt/venv
+COPY --from=ghcr.io/astral-sh/uv:0.7.21 /uv /bin/uv
 
-# Set PATH to use venv
-ENV PATH="/opt/venv/bin:$PATH"
-
-# Set working directory
 WORKDIR /work
 
-# Copy application code
+# 1. Dependencies from the lockfile (CPU-only torch on Linux; see [tool.uv.sources]).
+#    The cache mount keeps downloaded wheels across builds, so editing pyproject.toml
+#    only fetches what actually changed.
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/tmp/uv-cache \
+    uv sync --frozen --no-install-project --no-dev
+
+# 2. Bake in the embedding model and name dataset so first boot doesn't download them.
+#    (docker-compose mounts a named volume at HF_HOME; it is seeded from this on first use.)
+RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')" && \
+    python -c "from datasets import load_dataset; load_dataset('jbrazzy/baby_names', split='train')"
+
+# 3. Application code and the committed trained models (src/train/*.pkl, *.pt).
+#    Retrain offline when src/train/name_origins.csv changes, then commit the outputs:
+#      cd api/src && python scripts/train_origin_classifier.py && python scripts/train_char_model.py
 COPY src/ ./src/
 
-# Train the origin classifier and bake the model binary into the image
-RUN cd /work/src && python scripts/train_origin_classifier.py
-
-# Train the conditional char-level name generator
-RUN cd /work/src && python scripts/train_char_model.py
-
-# Environment variables (can be overridden at runtime)
-ARG OPENAI_API_KEY
-ENV OPENAI_API_KEY=${OPENAI_API_KEY}
-
-# Optional: Set HuggingFace model defaults
-ENV HF_MODEL_NAME=Qwen/Qwen2.5-1.5B-Instruct
-ENV HF_USE_QUANTIZATION=true
-ENV HF_HOME=/work/.cache/huggingface
-
-# Create cache directory for HuggingFace models
-RUN mkdir -p /work/.cache/huggingface
-
-# Pre-download sentence-transformers model to avoid cold-start delay on first search
-RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('all-MiniLM-L6-v2')"
-
-# Expose API port
 EXPOSE 8000
 
-# Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/')"
 
-# Run with uvicorn (production server)
+# Single worker: the sentence-transformer, name dataset and preference models are held in
+# memory per process (~0.9 GB), so more workers would multiply that.
 WORKDIR /work/src
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"]

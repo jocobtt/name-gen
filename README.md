@@ -1,100 +1,166 @@
-Idea here is to host a simple streamlit app that can generate baby names and host it on gcp cloud run
+# Baby Name Finder
 
+A web app that recommends baby names that **actually fit a family's constraints** and **learns their taste** as they react to suggestions.
 
-Eventually lets try using firebase and react or something to do this in order to learn app dev better
+Most "AI name generators" ask an LLM for names and hope. This one inverts that: **code decides which names are valid and how they rank; the LLM only explains them.** That makes the output predictable, testable, and impossible to talk into breaking your rules.
 
-Plug this into mlflow as well since having some sort of mlops part would be helpful for learning/blogging.
+<!-- TODO: add a screenshot or a short screen recording of a full session here -->
 
-In front end also include name origin references. 
+## What it does
 
-https://github.com/k3ai
+1. You describe the family: gender, last name, siblings, heritage, style, length, starting letter, names to avoid.
+2. It returns five ranked names with meaning, nickname, and a "why this name" note.
+3. You like or reject names. Rejected names never come back; likes teach the ranking what you respond to.
+4. You can keep asking for more (no repeats), or chat: *"more like Eleanor but shorter"*, *"what about Clara?"*, *"nothing starting with M"*.
 
-https://daleonai.com/building-a-deep-learning-powered-baby-name-generator
+## How it works
 
-https://livecodestream.dev/post/lstm-based-name-generator-first-dive-into-nlp/
+```mermaid
+flowchart LR
+    UI[Next.js UI] -->|SSE stream| API[FastAPI]
+    API --> C[Hard constraints<br/>siblings, last name, letter,<br/>length, avoid list, real-name check]
+    API --> P[Taste model<br/>embedding kNN + feature profile]
+    C --> S[Candidate search<br/>whole name universe]
+    P --> S
+    S --> R[Ranked top 5]
+    R -->|names + data| L[LLM: meaning, nickname, why]
+    L --> UI
+    API <--> PG[(Postgres<br/>sessions, likes, shown names)]
+    API <--> OS[(OpenSearch<br/>name embeddings)]
+```
 
-https://github.com/smirzaei/pytorch-generating-names-rnn
+**The pipeline, per request**
 
-https://pytorch.org/tutorials/intermediate/char_rnn_generation_tutorial.html
+- **Constraints (`constraints.py`)** are hard filters, not prompt text: starting letter, syllable count (CMUdict), siblings (same name, same first letter, rhymes/phonetic clashes), last-name clash, the avoid/rejected lists, and a "is this a real name" floor from 50 years of usage data.
+- **Taste model (`preferences.py`)** scores every candidate from the session's likes and rejections. It blends nearest-neighbour similarity on name embeddings with a naive-Bayes profile over syllables, endings, usage history, and current popularity. Likes are compared against the *average name*, so the model works from likes alone.
+- **Candidate search (`agents.py`)** ranks the whole filtered name universe cheaply (about 1,500 names per gender after the real-name and recent-use filters), then runs the full scoring on the best candidates. Neighbours of liked names and, if a heritage was given, LLM-suggested traditional names are added as extra seeds.
+- **LLM (local Ollama)** receives the final five names and writes the human-readable parts. If it's unreachable, the app still returns valid, ranked names with plain-text reasons.
+- **Refine chat (`refine.py`)** is a tool-using agent over the same search. It can tighten length, letter, and style, but cannot loosen the family's base constraints, and a name can only reach the screen through a validated tool result.
 
-https://www.kaggle.com/code/gokulkarthik/baby-name-generator-using-lstm-in-pytorch/notebook
+## Design decisions and trade-offs
 
-https://www.pluralsight.com/tech-blog/nickname-generation-with-recurrent-neural-networks-with-pytorch/
+| Decision | Why | Trade-off |
+|---|---|---|
+| LLM writes text only; code picks names | LLMs invent names, ignore constraints, and are slow as selectors. Code is fast, testable, and deterministic. | Styles with no objective signal (elegant, nature-inspired) can't be scored, only described. |
+| Constraints enforced in code at every exit | A prompt is a request; a filter is a guarantee. The chat agent's output is re-validated before display. | More code than "just prompt it". |
+| Naive Bayes against a background, with per-feature clipping and discounted rejections | Works with only likes, handles tiny sample sizes, and is explainable. Clipping stops one coincidence (a shared 2-letter ending) from dominating; discounting rejections fixed a measured regression. | Less expressive than a trained ranker; needs more likes to get sharp. |
+| Usage *shape* features, not "peak year" | The dataset only covers 1970 to 2021, so "peaked early" is meaningless. Instead: was the name in use in the 1970s, and where is it now? This separates revivals (Eleanor) from faded fads (Sally) and new coinages. | Heuristic thresholds; tuned by inspection, not yet by a benchmark. |
+| Rank the full universe, not a random sample | An early version scored ~100 random names, so the best matches were usually never considered. Measured: AUC 0.82 vs 0.54 (see Evaluation). | Slightly more compute per request (still under a second). |
+| Phonetic de-duplication across rounds | Excluding exact names isn't enough: Vivian then Vivianne is a repeat to a human. | Very short phonetic codes are matched exactly to avoid lumping unrelated names. |
 
+## Evaluation
 
+Everything below is reproducible offline (no LLM, database, or OpenSearch): `cd api && uv run python eval/run_eval.py`. Full tables are in [`api/eval/RESULTS.md`](api/eval/RESULTS.md).
 
-See if we can't also try using bloom for this 
+**Taste benchmark.** Sixteen simulated parents each have a coherent taste (vintage girls, Latino boys, nickname-style boys, and so on). A trial has the parent "like" a few names from their taste, then each method ranks about 1,500 candidate names; the metrics measure where the parent's *other* names land. 20 trials per cell.
 
+Likes only, 3 liked names (± is standard error across trials in the full tables):
 
-Should we move from cloud run to app engine? - at least use app engine or cloud run to host our fastapi api as well.
-- https://www.nearform.com/blog/deploying-app-engine-google-cloud-platform/
-- https://medium.com/analytics-vidhya/deploying-fastapi-application-in-google-app-engine-in-standard-environment-dc061d3277a
-- https://github.com/kamalgill/cloud-starterkit-fastapi-appengine
-App dev side of things:
-https://testdriven.io/blog/developing-a-single-page-app-with-fastapi-and-vuejs/ **
-https://vuejsexamples.com/machine-learning-project-that-predicts-whether-an-email-is-spam-or-not/ **
-https://github.com/adam-kwiatkowski/spambase-ml/blob/master
-https://github.com/Faez-B/openAI-integration
+| Method | Hit@10 | Recall@50 | AUC |
+|---|---|---|---|
+| Random | 0.10 | 0.04 | 0.51 |
+| Popularity | 0.19 | 0.11 | 0.78 |
+| Embedding similarity only | 0.58 | 0.23 | 0.76 |
+| Profile on spelling only | 0.33 | 0.16 | 0.69 |
+| Profile + usage history | 0.60 | 0.24 | 0.79 |
+| **Full model (profile + usage history + embeddings)** | **0.68** | **0.27** | **0.82** |
+| Full model, but scoring only a 100-name random pool | 0.47 | 0.12 | 0.54 |
 
-To do:
-[ ] - Styling - make it look good 
-[X] - Reaction time and consistency of api responses 
-[X] - improve prompts for llms & hf 
-[ ] - finish pytorch model 
-[ ] - visualize model performance 
-[ ] - include upvote button if you like the name & include way to create personal profiles? 
-[X] - get surprise page working
+- *Hit@10*: chance at least one held-out name is in the top 10. *Recall@50*: share of the held-out taste in the top 50. *AUC*: chance a held-out name outranks a random one (0.5 = random).
+- Usage-history features (is a name a revival, a faded fad, or a new coinage?) lift the profile model from 0.69 to 0.79 AUC, and combining it with embeddings gives the best result on every metric.
+- Scoring only a small random pool throws most of that away (AUC 0.54), which is why the search ranks the whole universe.
+- Popularity is a surprisingly strong baseline on AUC (0.78) because the personas lean toward well-known names; it is much worse at putting the right names at the top (Hit@10 0.19).
+- Best recovered: sharply defined tastes such as nickname-style boys (AUC 0.95), elegant girls (0.90), short strong boys (0.90). Weakest: vintage boys (0.67), outdoorsy boys (0.71), Irish girls (0.74).
 
+**Guarantee audit.** 300 random scenarios (letter, length, siblings, avoid list, last name, style, likes and rejects), three rounds each, 4,190 names returned, checked by code written independently of the production constraints:
 
-Authentication: 
-Enable Cloud Run Invoker Role:
-You should give the Cloud Run Invoker role to an identity that represents your Vercel-based frontend. However, Vercel does not have a Google-managed identity. Therefore, you would typically need to create a service account in Google Cloud, download its JSON key, and use that to authenticate requests from Vercel to Cloud Run.
+| Check | Result |
+|---|---|
+| Constraint violations | 0 |
+| Exact repeats across rounds | 0 |
+| Sound-alike duplicates across rounds | 0 |
+| Rounds with fewer than 5 names (over-constrained requests) | 70 of 900 |
 
-The challenge is securely using this service account key within your Vercel frontend without exposing it, which can be complex and not recommended due to security risks.
+**A bug the benchmark found, and how it was fixed.** The first version of the benchmark showed that giving the model *rejections* made ranking worse: with 2 likes and 3 rejects, AUC fell to 0.68 from 0.81 with likes alone. A few rejected names share features (an ending, a length) with names the parent would like, and the model over-penalized them. To fix it without overfitting to personas I wrote myself, I split them into 8 dev and 8 held-out test personas, swept three reject-weighting knobs on the dev set only ([`TUNING.md`](api/eval/TUNING.md)), and then checked on the test set ([`HOLDOUT.md`](api/eval/HOLDOUT.md)):
 
-Service-to-Service Authentication:
-If your Vercel frontend backend was also hosted on Google Cloud, you could use Google's service-to-service authentication mechanisms, which allow you to directly invoke a Cloud Run service. However, since Vercel is external to Google Cloud, this is not directly applicable.
+| Held-out test personas, 3 likes + 3 rejects | AUC | Hit@10 | Recall@50 |
+|---|---|---|---|
+| Before (rejects at full strength) | 0.756 | 0.617 | 0.260 |
+| After (rejects discounted) | 0.832 | 0.698 | 0.338 |
+| Rejects ignored entirely | 0.837 | 0.723 | 0.340 |
 
-Check Origin Header:
-Cloud Run can be configured to check the Origin header in requests to ensure they come from your Vercel domain. This is not foolproof security (since HTTP headers can be spoofed) but can deter casual unauthorized access.
+**A second, stricter benchmark.** The list-based personas have a flaw: only about 20 names per taste are labelled, so a name that genuinely fits but isn't on the list counts as a miss, and "near-miss" rejections can accidentally be real fits. [`rule_benchmark.py`](api/eval/rule_benchmark.py) defines each taste as a rule (for example "3+ syllables and ends in a vowel") over the whole candidate universe, so every name is definitively a member or not, and a true near-miss breaks exactly one clause. Thirteen rule personas, 20 trials per cell, all methods scored on the same trials; full tables in [`RULE_RESULTS.md`](api/eval/RULE_RESULTS.md).
 
-You could implement this by modifying your FastAPI application to check the Origin header:
+| Rejection handling (3 likes + 3 rejects) | ΔAUC vs ignoring rejects | ΔPrecision@10 |
+|---|---|---|
+| Discounted (current), random rejects | +0.005 ± 0.0004 | +0.008 ± 0.003 |
+| Discounted (current), true near-miss rejects | +0.001 ± 0.001 | +0.002 ± 0.003 |
+| Full strength, random rejects | −0.016 ± 0.002 | −0.035 ± 0.007 |
+| Full strength, true near-miss rejects | −0.051 ± 0.003 | −0.075 ± 0.008 |
 
-python
-Copy code
-from fastapi import FastAPI, Request, HTTPException
+(± is the standard error of the paired difference.)
 
-app = FastAPI()
+Reading: the fix is real, since full-strength rejections consistently hurt, but even with perfect labels and exact near-misses this model gets essentially nothing from rejections beyond hard exclusion. That is a limit of the model, not of the benchmark: a feature-profile model can't tell *what distinguishes* a near-miss from the names you like with only three examples. Rejected names are always hard-excluded from results regardless. Better use of rejections would need the user's reasons ("too old-fashioned") or a discriminative model trained on far more feedback.
 
-@app.middleware("http")
-async def check_origin_header(request: Request, call_next):
-    origin = request.headers.get("origin")
-    if origin != "https://your-vercel-domain.com":
-        raise HTTPException(status_code=403, detail="Access forbidden")
-    response = await call_next(request)
-    return response
-Use Cloud Endpoint Services:
-Deploy a Google Cloud Endpoint in front of your Cloud Run service. Cloud Endpoints can validate JSON Web Tokens (JWTs), which you could issue from your Vercel frontend to authenticate requests.
+**A weakness the rule benchmark exposed.** The model is good at tastes it has features for (usage arc: AUC 0.94 for revival names; syllables and length: 0.81 to 0.87) and weak at tastes defined by spelling patterns: double letters (AUC 0.53 to 0.59) and names containing k, z or x (0.61 to 0.62). Its features are first and last letters, two-letter endings, and semantic embeddings; it has no general character-pattern features. That is the clearest next improvement.
 
-Implement CORS:
-Make sure to enable and configure Cross-Origin Resource Sharing (CORS) to accept requests from your Vercel domain only. This is more about client-side security and preventing unwanted browser requests.
+**Caveats.** Both benchmarks use invented tastes, so they measure recovering a coherent taste, not real parents' behavior; the rule personas are partly self-referential where the rule uses attributes the model already encodes. Names that fit a persona but aren't on its list count as misses, so absolute recall is low by construction; compare methods against each other, not against 1.0. The usage data covers 1970 to 2021 and is US-centric.
 
-Network Security:
-Vercel doesn't provide a static range of IPs that you can whitelist to restrict traffic at the network level. Hence, relying on IP-based restrictions is not possible.
+## Things that went wrong (and what I learned)
 
-API Keys or JWTs:
-Implement API key validation or JWTs within your Cloud Run service. The Vercel frontend would include this key or token in the request headers, and the FastAPI backend would validate it before serving the request.
+- **"Mid" suggestions:** liked names like Eleanor, Josephine, and Beatrice produced Sally, Bonnie, and Yvonne. Root cause: a tiny random candidate pool plus a taste model that ignored era. Fixing the pool and adding usage-shape features turned the same input into Evelyn, Genevieve, Adeline, and Clementine.
+- **A wrong data assumption:** the "classic = peaked early" style score was measuring nothing because the data starts in 1970. Found by inspecting why every name had a peak year of 2000 or later.
+- **Repeats:** liked names topped every round, and nothing tracked what had been shown. Added shown-name tracking, then phonetic variant blocking.
+- **Docker image bloat and slow rebuilds:** the default Linux PyTorch wheel pulled about 4 GB of CUDA libraries into a CPU-only service, dependencies were installed without the lockfile, and the embedding model re-downloaded on every code change. Now: CPU-only torch, `uv sync --frozen`, and source copied last.
+- **Startup that looked like failure:** first boot embeds about 95k names into OpenSearch, which takes minutes, and the health check gave up first. Fixed the grace period; precomputing the embeddings is the real fix.
 
-Proxy Service:
-Use a proxy service that can authenticate with Google Cloud Run, which your Vercel frontend would call instead of directly calling the Cloud Run service.
+## Known limitations
 
+- Ranking is weak with only one or two likes, rejections barely influence ranking beyond hard exclusion, and tastes defined by spelling patterns (double letters, k/z/x) are poorly captured (see Evaluation).
+- Elegant, nature-inspired, and international styles are described by the LLM but not scored.
+- Origin labels from the classifier are unreliable, so the LLM supplies the displayed origin; LLM etymologies can still be wrong and are worth verifying.
+- The usage data is US-centric and starts in 1970.
+- A local LLM adds latency (tens of seconds for a full round).
+- The evaluation uses synthetic parents, not real user data.
 
+## Run it
 
-### To do:
-- upsert and create vector database - just need to run the script/create one remotely
-- improve ui for app 
-- open source/self hosted model 
-- improve model inputs - want to be able to add a few more elements into the model (ie name theme, randomness etc.)
-- work on mlops/llmops aspect of things (will have to be done on my own model)
-    + training/etl pipeline
-- finalize model hosting (terraform code etc.)
+Requires Docker, and [Ollama](https://ollama.com) running locally with a model pulled (default `gemma4:latest`).
+
+```bash
+cp .env.example .env        # or edit .env: DATABASE_URL, OPENSEARCH_URL, LLM_MODEL, OLLAMA_BASE_URL
+docker compose up -d --build
+```
+
+- Frontend: http://localhost:3000, API: http://localhost:8000 (set `API_PORT` to change)
+- The first start seeds OpenSearch and takes a few minutes; later starts are fast.
+
+### Tests and evaluation
+
+```bash
+cd api && uv run --extra dev pytest tests -q          # backend
+cd frontend && npx tsc --noEmit && npx eslint .       # frontend
+cd api && uv run python eval/run_eval.py              # benchmark + guarantee audit, rewrites eval/RESULTS.md
+cd api && uv run python eval/rule_benchmark.py        # rule-based benchmark with complete ground truth (~5 min)
+```
+
+## Stack
+
+FastAPI, pydantic-ai, Ollama, sentence-transformers, OpenSearch, Postgres (SQLModel), scikit-learn, PyTorch (character model for heritage names), Next.js 16, React, Tailwind, Docker Compose.
+
+## Layout
+
+```
+api/src/
+  app.py            HTTP + streaming endpoints
+  constraints.py    hard filters
+  preferences.py    taste model
+  agents.py         candidate search, fast pipeline, LLM blurbs
+  refine.py         chat refinement agent
+  phonetics.py      sibling / sound-alike checks
+  name_dataset.py   usage statistics per name
+api/tests/          backend tests
+api/eval/           offline benchmark and guarantee audit
+frontend/src/       Next.js app
+docs/dev-notes.md   original planning notes
+```

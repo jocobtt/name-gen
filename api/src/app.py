@@ -12,7 +12,18 @@ import uvicorn
 from typing import Optional, List
 import os
 
-from agents import run_smart_pipeline, run_fast_pipeline, NameGenDeps, NameCandidate, ScoreBreakdown
+from agents import (
+    run_smart_pipeline,
+    run_fast_pipeline,
+    validate_candidates,
+    precompute_candidates,
+    load_preferences,
+    build_constraints,
+    _candidate_from_scored,
+    NameGenDeps,
+    NameCandidate,
+    ScoreBreakdown,
+)
 from vector_search import VectorSearchService, get_vector_search_service
 from name_dataset import NameDataset, get_name_dataset
 from db import (
@@ -33,6 +44,10 @@ from db import (
     save_pool_entries,
     pop_unshown_entries,
     count_unshown_entries,
+    get_pool_names,
+    get_shown_names,
+    get_shown_entries,
+    clear_unshown_entries,
 )
 
 # Guard against duplicate background refill tasks per session
@@ -58,6 +73,13 @@ class SmartNameRequest(BaseModel):
     names_to_avoid: Optional[List[str]] = []
     liked_names: Optional[List[str]] = []
     session_id: Optional[str] = None
+
+
+class RefineRequest(BaseModel):
+    session_id: str
+    message: str
+    gender: Optional[str] = None            # only needed if the session has no saved parameters
+    history: Optional[List[dict]] = []      # [{"role": "user"|"assistant", "content": str}]
 
 
 class SimilarNamesRequest(BaseModel):
@@ -196,60 +218,62 @@ async def similar_names(data: SimilarNamesRequest):
     )
 
 
+async def _run_pipeline(data: "SmartNameRequest", deps: NameGenDeps):
+    """Fast (default) or ReAct pipeline; either way the result satisfies every hard constraint."""
+    if os.getenv("USE_FAST_PIPELINE", "true").lower() == "true":
+        return await run_fast_pipeline(data, deps, family_context=build_smart_prompt(data))
+    output = await run_smart_pipeline(build_smart_prompt(data), deps=deps)
+    return await validate_candidates(output, data, deps)
+
+
+async def _quick_candidates(
+    db: DbSession, session_id: Optional[str], gender: str, count: int, exclude: set[str]
+) -> list[dict]:
+    """LLM-free candidates honouring the session's saved parameters and learned preferences."""
+    prefs = (get_session_preferences(db, session_id) if session_id else None) or {}
+    req = SmartNameRequest(**{**prefs, "gender": gender, "session_id": session_id})
+    req.names_to_avoid = list(set(req.names_to_avoid or []) | exclude)
+    deps = NameGenDeps(
+        vector_search=_vector_search,
+        dataset=_name_dataset,
+        session_id=session_id,
+        db_session=db,
+    )
+    await load_preferences(deps)
+    return await precompute_candidates(
+        deps,
+        build_constraints(req, deps),
+        cultural_background=req.background1 or req.background2,
+        preferred_length=req.length,
+        preferred_letter=req.starting_letter,
+        styles=req.styles,
+        n_candidates=count,
+        sample_size=60,
+    )
+
+
 @app.post("/quick_names", response_model=QuickNamesResponse)
 async def quick_names(data: QuickNamesRequest, db: DbSession = Depends(get_db)):
-    """Fast name suggestions using vector search + ML scoring — no LLM, results in <2s.
+    """Fast name suggestions — no LLM, results in a few seconds.
 
-    Use this for follow-up 'show me more' requests after the user has liked or
-    rejected names from a smart_generator_stream run.
+    Honours the session's saved parameters (letter, length, siblings, avoid list…) as
+    hard constraints and ranks by the learned preference model.
     """
-    from model_source.origin_classifier import predict_origin
-    from model_source.statistical_model import score_name
-
     count = max(5, min(data.count or 10, 25))
     sex = "F" if data.gender.lower() in ("girl", "female", "f") else "M"
+    has_likes = bool(data.session_id and get_liked_names(db, data.session_id))
 
-    liked: list[str] = []
-    rejected_set: set[str] = set()
-    if data.session_id:
-        liked = get_liked_names(db, data.session_id)
-        rejected_set = set(get_rejected_names(db, data.session_id))
-
-    exclude = rejected_set | set(data.exclude_names or [])
-
-    # Build candidate pool: vector search on liked names, or fall back to popular names
-    candidates_raw: list[tuple[str, float]] = []  # (name, similarity_score)
-    source = "popular"
-
-    if liked:
-        source = "liked_names"
-        seen: set[str] = set()
-        for seed_name in liked[:5]:
-            for r in _vector_search.search(seed_name, sex, top_k=count * 3):
-                if r.name not in seen and r.name not in exclude:
-                    candidates_raw.append((r.name, r.score))
-                    seen.add(r.name)
-    else:
-        popular = _name_dataset.get_popular_names(sex, top_n=count * 4)
-        candidates_raw = [(n, 0.5) for n in popular if n not in exclude]
-
-    # Score each candidate with ML (origin + affinity; skip per-name trend lookup for speed)
-    results: list[QuickNameResult] = []
-    for name, similarity in candidates_raw[: count * 2]:
-        origin = predict_origin(name)["origin"]
-        affinity = float(similarity) if liked else None
-        scored = score_name(name, "unknown", preference_affinity=affinity)
-        results.append(QuickNameResult(
-            name=name,
-            sex=sex,
-            score=scored["total"],
-            score_breakdown=scored["scores"],
-            origin=origin,
-            similarity=round(similarity, 3),
-        ))
-
-    results.sort(key=lambda r: r.score, reverse=True)
-    return QuickNamesResponse(results=results[:count], source=source)
+    cands = await _quick_candidates(db, data.session_id, data.gender, count, set(data.exclude_names or []))
+    return QuickNamesResponse(
+        results=[
+            QuickNameResult(
+                name=c["name"], sex=sex, score=c["score"], score_breakdown=c["score_breakdown"],
+                origin=c["origin"], similarity=round(c["affinity"] or 0.0, 3),
+            )
+            for c in cands
+        ],
+        source="liked_names" if has_likes else "popular",
+    )
 
 
 def _pool_entry_to_candidate(entry: NamePoolEntry) -> NameCandidate:
@@ -278,6 +302,10 @@ async def _background_refill(session_id: str, prefs: dict) -> None:
                 set(request_data.names_to_avoid or []) | set(get_rejected_names(db, session_id))
             )
             request_data.liked_names = get_liked_names(db, session_id)
+            # New names only: everything already pooled (shown or not) is excluded
+            request_data.names_to_avoid = list(
+                set(request_data.names_to_avoid or []) | set(get_pool_names(db, session_id))
+            )
 
         deps = NameGenDeps(
             vector_search=_vector_search,
@@ -286,13 +314,7 @@ async def _background_refill(session_id: str, prefs: dict) -> None:
             session_id=session_id,
             db_session=None,       # refill opens its own sessions via get_preference_profile
         )
-        use_fast = os.getenv("USE_FAST_PIPELINE", "false").lower() == "true"
-        if use_fast:
-            output = await run_fast_pipeline(
-                request_data, deps, family_context=build_smart_prompt(request_data)
-            )
-        else:
-            output = await run_smart_pipeline(build_smart_prompt(request_data), deps=deps)
+        output = await _run_pipeline(request_data, deps)
 
         with DbSession(db_engine) as db:
             n = save_pool_entries(db, session_id, output.candidates, generation_run=1)
@@ -310,11 +332,7 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
     Falls back to /quick_names-style results when the pool is exhausted.
     Automatically triggers a background LLM refill when pool runs low.
     """
-    from model_source.origin_classifier import predict_origin
-    from model_source.statistical_model import score_name
-
     count = max(3, min(data.count or 5, 10))
-    sex = "F" if data.gender.lower() in ("girl", "female", "f") else "M"
     rejected_set = set(get_rejected_names(db, data.session_id))
     exclude = rejected_set | set(data.exclude_names or [])
 
@@ -341,46 +359,11 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
             refill_triggered=refill_triggered,
         )
 
-    # Gap — supplement with vector-search results (no LLM)
+    # Gap — supplement with constraint-checked, preference-ranked names (no LLM)
     needed = count - len(pool_results)
     already_shown = {r.name for r in pool_results} | exclude
-    liked = get_liked_names(db, data.session_id)
-
-    quick_raw: list[tuple[str, float]] = []
-    if liked:
-        seen: set[str] = set()
-        for seed in liked[:3]:
-            for r in _vector_search.search(seed, sex, top_k=needed * 4):
-                if r.name not in seen and r.name not in already_shown:
-                    quick_raw.append((r.name, r.score))
-                    seen.add(r.name)
-    else:
-        popular = _name_dataset.get_popular_names(sex, top_n=needed * 4)
-        quick_raw = [(n, 0.5) for n in popular if n not in already_shown]
-
-    quick_candidates: list[NameCandidate] = []
-    for name, sim in quick_raw[: needed * 2]:
-        origin = predict_origin(name)["origin"]
-        affinity = float(sim) if liked else None
-        scored = score_name(name, "unknown", preference_affinity=affinity)
-        bd = scored["scores"]
-        quick_candidates.append(NameCandidate(
-            name=name,
-            meaning="–",
-            origin=origin,
-            uniqueness=0.5,
-            nickname=name,
-            score=scored["total"],
-            score_breakdown=ScoreBreakdown(
-                trend=bd.get("trend", 0.5),
-                length=bd.get("length", 0.5),
-                letter=bd.get("letter", 0.5),
-                style=bd.get("style", 0.5),
-                affinity=bd.get("affinity", 0.0),
-            ),
-            why_this_name="",
-        ))
-    quick_candidates.sort(key=lambda r: r.score, reverse=True)
+    quick = await _quick_candidates(db, data.session_id, data.gender, needed, already_shown)
+    quick_candidates = [_candidate_from_scored(c) for c in quick]
 
     source = "pool+quick" if pool_results else "quick"
     return NextNamesResponse(
@@ -453,10 +436,18 @@ Based on this specific family's context, suggest one perfect baby name. Avoid ge
 async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = Depends(get_db)):
     # Merge persisted rejections into names_to_avoid before building the prompt
     if data.session_id:
+        # The browser may hold a session id this database has never seen (fresh/reset DB);
+        # preferences and pool rows have a foreign key to it, so create it first.
+        get_or_create_session(db, data.session_id)
         rejected = get_rejected_names(db, data.session_id)
-        data.names_to_avoid = list(set((data.names_to_avoid or []) + rejected))
+        shown = get_shown_names(db, data.session_id)   # later rounds must give *new* names
+        user_avoid = list(data.names_to_avoid or [])   # the user's own list — this is what we persist
+        data.names_to_avoid = list(set(user_avoid + rejected + shown))
         prefs = data.model_dump(exclude={"session_id", "liked_names", "names_to_avoid"})
+        prefs["names_to_avoid"] = user_avoid
         upsert_session_preferences(db, data.session_id, prefs)
+        # Unshown pool entries were generated for the old parameters — drop them
+        clear_unshown_entries(db, data.session_id)
 
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -469,16 +460,14 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
                 session_id=data.session_id,
                 db_session=db,
             )
-            use_fast = os.getenv("USE_FAST_PIPELINE", "false").lower() == "true"
-            if use_fast:
-                output = await run_fast_pipeline(data, deps, family_context=build_smart_prompt(data))
-            else:
-                output = await run_smart_pipeline(build_smart_prompt(data), deps=deps)
+            output = await _run_pipeline(data, deps)
 
             # Persist all candidates to pool before streaming result
             if data.session_id:
                 with DbSession(db_engine) as pool_db:
-                    save_pool_entries(pool_db, data.session_id, output.candidates, generation_run=0)
+                    save_pool_entries(
+                        pool_db, data.session_id, output.candidates, generation_run=0, shown=True
+                    )
                 # Immediately start a background second generation to pre-fill the pool
                 prefs = get_session_preferences(db, data.session_id)
                 if prefs:
@@ -487,6 +476,71 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
             await queue.put({"type": "result", "data": output.model_dump()})
         except Exception as e:
             await queue.put({"type": "error", "message": str(e)})
+        finally:
+            await queue.put(None)
+
+    async def event_generator():
+        task = asyncio.create_task(run_agent())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                yield f"data: {json.dumps(item)}\n\n"
+        finally:
+            task.cancel()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/refine_stream")
+async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
+    """Chat-style refinement ("more like Eleanor but shorter") over the same validated search."""
+    from refine import run_refine
+
+    get_or_create_session(db, data.session_id)
+    prefs = get_session_preferences(db, data.session_id) or {}
+    gender = prefs.get("gender") or data.gender
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def run_agent() -> None:
+        try:
+            if not gender:
+                raise ValueError("No saved parameters for this session — generate names first.")
+            base = SmartNameRequest(**{**prefs, "gender": gender, "session_id": data.session_id})
+            deps = NameGenDeps(
+                vector_search=_vector_search,
+                dataset=_name_dataset,
+                progress_queue=queue,
+                session_id=data.session_id,
+                db_session=db,
+            )
+            result = await run_refine(
+                data.message, deps, base, data.history or [],
+                shown=get_shown_names(db, data.session_id),
+            )
+            if result.candidates:
+                with DbSession(db_engine) as pool_db:
+                    save_pool_entries(
+                        pool_db, data.session_id, result.candidates, generation_run=0, shown=True
+                    )
+            await queue.put({"type": "result", "data": result.model_dump()})
+        except Exception as e:
+            from openai import APIConnectionError, APITimeoutError
+            cause = e.__cause__ or e
+            if isinstance(cause, (APIConnectionError, APITimeoutError)):
+                msg = (
+                    "The language model isn't reachable at "
+                    f"{os.getenv('OLLAMA_BASE_URL', 'the configured Ollama URL')}. "
+                    "Check that Ollama is running and OLLAMA_BASE_URL is correct."
+                )
+            else:
+                msg = str(e)
+            await queue.put({"type": "error", "message": msg})
         finally:
             await queue.put(None)
 
@@ -556,6 +610,36 @@ def reject_name(session_id: str, name: str, db: DbSession = Depends(get_db)):
 def unreject_name(session_id: str, name: str, db: DbSession = Depends(get_db)):
     remove_rejected_name(db, session_id, name)
     return {"ok": True}
+
+
+@app.get("/sessions/{session_id}/shown-names")
+def list_shown_names(session_id: str, db: DbSession = Depends(get_db)):
+    """Every name already displayed to this session (newest first), for the 'Seen' view."""
+    return {"shown": [_pool_entry_to_candidate(e).model_dump() for e in get_shown_entries(db, session_id)]}
+
+
+@app.get("/sessions/{session_id}/taste")
+def taste_summary(session_id: str, db: DbSession = Depends(get_db)):
+    """Plain-English summary of what the liked names have in common."""
+    from constraints import count_syllables
+    from model_source.origin_classifier import predict_origin
+    from preferences import summarize_taste
+
+    liked = get_liked_names(db, session_id)
+
+    def peak_year(name: str):
+        trends = [_name_dataset.get_trend(name, sx) for sx in ("F", "M")]
+        best = max(trends, key=lambda t: t.get("total_count", 0))
+        return best.get("peak_year")
+
+    summary = summarize_taste(
+        liked, count_syllables, lambda n: predict_origin(n)["origin"], peak_year
+    ) if liked else None
+    return {
+        "summary": summary,
+        "liked_count": len(liked),
+        "rejected_count": len(get_rejected_names(db, session_id)),
+    }
 
 
 @app.get("/sessions/{session_id}/preferences")

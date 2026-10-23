@@ -13,7 +13,6 @@ venv/
 
 # UV cache
 .uv/
-uv.lock
 
 # IDEs
 .vscode/
@@ -31,7 +30,10 @@ htmlcov/
 # Documentation
 docs/
 *.md
-!README.md
+
+# Tests and evaluation aren't needed in the runtime image
+tests/
+eval/
 
 # Git
 .git/
@@ -67,3 +69,4 @@ docs/
 *.safetensors
 *.pt
 *.pth
+!src/train/*.pt

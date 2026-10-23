@@ -1,22 +1,18 @@
 "use client";
 
-import { Heart, RefreshCw, Sparkles, ThumbsDown } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, Heart, Sparkles, ThumbsDown } from "lucide-react";
 import { NameCandidate } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Separator } from "@/components/ui/separator";
-import {
-  Progress,
-  ProgressLabel,
-  ProgressValue,
-} from "@/components/ui/progress";
+import { cn } from "@/lib/utils";
 
 const SCORE_LABELS: Record<string, string> = {
   trend: "Trend",
   length: "Length",
-  letter: "Starting Letter",
+  letter: "Starting letter",
   style: "Style",
-  affinity: "Style Match",
+  affinity: "Your taste",
 };
 
 interface ResultCardProps {
@@ -25,10 +21,10 @@ interface ResultCardProps {
   isLiked: boolean;
   isRejected: boolean;
   loading: boolean;
+  showFit: boolean;
   onToggleLike: (name: string) => void;
   onToggleReject: (name: string) => void;
   onFindSimilar: (name: string) => void;
-  onGenerateAnother: () => void;
 }
 
 export function ResultCard({
@@ -37,160 +33,128 @@ export function ResultCard({
   isLiked,
   isRejected,
   loading,
+  showFit,
   onToggleLike,
   onToggleReject,
   onFindSimilar,
-  onGenerateAnother,
 }: ResultCardProps) {
-  const isTop = rank === 0;
+  const [open, setOpen] = useState(false);
+  const hasMeaning = candidate.meaning && candidate.meaning !== "–";
+  const fit = Math.round(candidate.score * 100);
 
   return (
-    <div
-      className={`rounded-xl border bg-card shadow-sm ${
-        isTop ? "border-t-4 border-t-primary shadow-md" : ""
-      }`}
+    <article
+      className={cn(
+        "rounded-xl border bg-card transition-opacity",
+        rank === 0 && "border-primary/40 ring-1 ring-primary/20",
+        isRejected && "opacity-50"
+      )}
     >
-      {/* Header */}
-      <div className="flex flex-col items-center gap-1 pt-6 pb-2 px-6">
-        <Badge variant={isTop ? "default" : "outline"} className="mb-1">
-          #{rank + 1}
-        </Badge>
-        <h2 className="text-4xl font-bold tracking-tight">{candidate.name}</h2>
-        {candidate.nickname && (
-          <p className="text-sm text-muted-foreground">
-            Nickname: {candidate.nickname}
-          </p>
-        )}
-      </div>
+      <div className="flex items-start gap-3 p-4">
+        <span className="mt-1.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-secondary-foreground">
+          {rank + 1}
+        </span>
 
-      {/* Score bar */}
-      <div className="px-6 pb-2">
-        <Progress value={candidate.score * 100}>
-          <ProgressLabel>Fit Score</ProgressLabel>
-          <ProgressValue />
-        </Progress>
-      </div>
-
-      {/* Score breakdown */}
-      {candidate.score_breakdown && (
-        <div className="px-6 pb-4 space-y-1.5 opacity-80">
-          {(Object.keys(SCORE_LABELS) as Array<keyof typeof SCORE_LABELS>).map(
-            (key) => {
-              const val = candidate.score_breakdown![key as keyof typeof candidate.score_breakdown] as number | undefined;
-              if (val === undefined) return null;
-              return (
-                <div key={key} className="flex items-center gap-2">
-                  <span className="w-24 text-xs text-muted-foreground">
-                    {SCORE_LABELS[key]}
-                  </span>
-                  <div className="flex-1 h-1 rounded-full bg-muted overflow-hidden">
-                    <div
-                      className="h-full bg-primary/60 transition-all"
-                      style={{ width: `${val * 100}%` }}
-                    />
-                  </div>
-                  <span className="w-8 text-right text-xs text-muted-foreground">
-                    {Math.round(val * 100)}%
-                  </span>
-                </div>
-              );
-            }
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h3 className="text-2xl font-bold tracking-tight">{candidate.name}</h3>
+            {candidate.nickname && candidate.nickname !== candidate.name && (
+              <span className="text-sm text-muted-foreground">“{candidate.nickname}”</span>
+            )}
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <Badge variant="outline" className="capitalize">
+              {candidate.origin}
+            </Badge>
+            {showFit && <Badge variant={fit >= 70 ? "default" : "secondary"}>{fit}% fit</Badge>}
+          </div>
+          {hasMeaning && (
+            <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{candidate.meaning}</p>
           )}
         </div>
-      )}
 
-      <Separator />
+        <div className="flex shrink-0 gap-1">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => onToggleLike(candidate.name)}
+            className={isLiked ? "text-red-500 hover:text-red-600" : "text-muted-foreground"}
+            aria-label={isLiked ? `Remove ${candidate.name} from shortlist` : `Like ${candidate.name}`}
+            aria-pressed={isLiked}
+          >
+            <Heart className={cn("size-5", isLiked && "fill-current")} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => onToggleReject(candidate.name)}
+            className={isRejected ? "text-foreground" : "text-muted-foreground"}
+            aria-label={isRejected ? `Undo rejecting ${candidate.name}` : `Not for us: ${candidate.name}`}
+            aria-pressed={isRejected}
+          >
+            <ThumbsDown className={cn("size-5", isRejected && "fill-current")} />
+          </Button>
+        </div>
+      </div>
 
-      {/* Details */}
-      <div className="px-6 py-4 space-y-4">
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-muted-foreground mb-1">
-              Origin
-            </p>
-            <p className="text-sm">{candidate.origin}</p>
-          </div>
-          <div>
-            <p className="text-xs uppercase tracking-wider text-muted-foreground mb-1">
-              Uniqueness
-            </p>
-            <div className="flex gap-1">
-              {Array.from({ length: 5 }, (_, i) => (
-                <div
-                  key={i}
-                  className={`size-2.5 rounded-full ${
-                    i < Math.round(candidate.uniqueness * 5)
-                      ? "bg-primary"
-                      : "bg-muted"
-                  }`}
-                />
-              ))}
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between border-t px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60"
+      >
+        {open ? "Hide details" : "Why this name & details"}
+        <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+      </button>
+
+      {open && (
+        <div className="space-y-4 border-t px-4 py-4">
+          {candidate.why_this_name && (
+            <p className="text-sm italic text-muted-foreground">{candidate.why_this_name}</p>
+          )}
+
+          {candidate.score_breakdown && (
+            <div className="space-y-1.5">
+              {Object.keys(SCORE_LABELS).map((key) => {
+                const val = (candidate.score_breakdown as unknown as Record<string, number | undefined>)[key];
+                if (val === undefined) return null;
+                return (
+                  <div key={key} className="flex items-center gap-2">
+                    <span className="w-28 text-xs text-muted-foreground">{SCORE_LABELS[key]}</span>
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full bg-primary/70" style={{ width: `${val * 100}%` }} />
+                    </div>
+                    <span className="w-9 text-right text-xs text-muted-foreground">
+                      {Math.round(val * 100)}%
+                    </span>
+                  </div>
+                );
+              })}
             </div>
+          )}
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">Rarity</span>
+              <div className="flex gap-1" aria-label={`Rarity ${Math.round(candidate.uniqueness * 5)} of 5`}>
+                {Array.from({ length: 5 }, (_, i) => (
+                  <div
+                    key={i}
+                    className={cn(
+                      "size-2.5 rounded-full",
+                      i < Math.round(candidate.uniqueness * 5) ? "bg-primary" : "bg-muted"
+                    )}
+                  />
+                ))}
+              </div>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => onFindSimilar(candidate.name)} disabled={loading}>
+              <Sparkles className="size-4" />
+              Find similar
+            </Button>
           </div>
         </div>
-
-        <div>
-          <p className="text-xs uppercase tracking-wider text-muted-foreground mb-1">
-            Meaning
-          </p>
-          <p className="text-sm">{candidate.meaning}</p>
-        </div>
-
-        <Separator />
-
-        <div>
-          <p className="text-xs uppercase tracking-wider text-muted-foreground mb-1">
-            Why This Name
-          </p>
-          <p className="text-sm italic text-muted-foreground">
-            {candidate.why_this_name}
-          </p>
-        </div>
-      </div>
-
-      {/* Actions */}
-      <div className="flex justify-center gap-2 pb-5 px-6">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => onToggleLike(candidate.name)}
-          className={isLiked ? "text-red-500 hover:text-red-600" : ""}
-          aria-label={isLiked ? "Unlike" : "Like"}
-        >
-          <Heart className={`size-5 ${isLiked ? "fill-current" : ""}`} />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => onToggleReject(candidate.name)}
-          className={isRejected ? "text-muted-foreground" : "text-muted-foreground/40 hover:text-muted-foreground"}
-          aria-label={isRejected ? "Undo reject" : "Not for us"}
-        >
-          <ThumbsDown className={`size-5 ${isRejected ? "fill-current" : ""}`} />
-        </Button>
-        {isTop && (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onGenerateAnother}
-              disabled={loading}
-            >
-              <RefreshCw className="size-4" />
-              Generate Another
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => onFindSimilar(candidate.name)}
-              disabled={loading}
-            >
-              <Sparkles className="size-4" />
-              Find Similar
-            </Button>
-          </>
-        )}
-      </div>
-    </div>
+      )}
+    </article>
   );
 }

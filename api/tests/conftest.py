@@ -1,5 +1,8 @@
 import pytest
+
+import db  # noqa: F401  registers tables on SQLModel.metadata before create_all runs
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import event
 from sqlmodel import Session, SQLModel, create_engine
 from sqlmodel.pool import StaticPool
 
@@ -36,6 +39,11 @@ def sqlite_engine():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
+    # SQLite ignores foreign keys unless asked; Postgres enforces them, so tests must too
+    @event.listens_for(engine, "connect")
+    def _enforce_fks(dbapi_conn, _record):
+        dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
     SQLModel.metadata.create_all(engine)
     yield engine
     SQLModel.metadata.drop_all(engine)
@@ -51,6 +59,8 @@ async def client(sqlite_engine, monkeypatch):
             yield session
 
     monkeypatch.setattr(app_module, "create_tables", lambda: None)
+    # Background steps open their own sessions on this engine — keep them off the real database
+    monkeypatch.setattr(app_module, "db_engine", sqlite_engine)
     monkeypatch.setattr(app_module, "_vector_search", MockVectorSearch())
     monkeypatch.setattr(app_module, "_name_dataset", MockNameDataset())
 

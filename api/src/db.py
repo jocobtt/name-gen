@@ -12,6 +12,11 @@ DATABASE_URL = os.getenv(
     "postgresql://postgres:postgres@localhost:5432/namegen",
 )
 
+# Name the driver explicitly: SQLAlchemy >= 2.1 defaults a bare "postgresql://" to psycopg (v3),
+# but this project installs psycopg2-binary.
+if DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
+
 engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
@@ -192,17 +197,33 @@ def get_session_preferences(db: Session, session_id: str) -> dict | None:
 # Name pool CRUD
 # ---------------------------------------------------------------------------
 
-def save_pool_entries(db: Session, session_id: str, candidates: list, generation_run: int = 0) -> int:
-    """Persist LLM-generated candidates to the pool. Skips names already in pool or rejected."""
-    existing = set(db.exec(
-        select(NamePoolEntry.name).where(NamePoolEntry.session_id == session_id)
-    ).all())
+def save_pool_entries(
+    db: Session, session_id: str, candidates: list, generation_run: int = 0, shown: bool = False
+) -> int:
+    """Persist candidates to the pool. Skips rejected names; returns the number newly inserted.
+
+    With shown=True the candidates are being displayed to the user right now: new rows are
+    stored as shown and already-pooled rows are flipped to shown, so later generations
+    won't recommend them again.
+    """
+    existing = {
+        r.name: r for r in db.exec(
+            select(NamePoolEntry).where(NamePoolEntry.session_id == session_id)
+        ).all()
+    }
     rejected = set(get_rejected_names(db, session_id))
-    exclude = existing | rejected
 
     inserted = 0
+    changed = False
     for c in candidates:
-        if c.name in exclude:
+        if c.name in rejected:
+            continue
+        row = existing.get(c.name)
+        if row is not None:
+            if shown and not row.shown:
+                row.shown = True
+                db.add(row)
+                changed = True
             continue
         bd = c.score_breakdown.model_dump() if c.score_breakdown else {}
         db.add(NamePoolEntry(
@@ -215,12 +236,30 @@ def save_pool_entries(db: Session, session_id: str, candidates: list, generation
             score=c.score,
             score_breakdown_json=json.dumps(bd),
             why_this_name=c.why_this_name,
+            shown=shown,
             generation_run=generation_run,
         ))
         inserted += 1
-    if inserted:
+    if inserted or changed:
         db.commit()
     return inserted
+
+
+def get_shown_entries(db: Session, session_id: str) -> list[NamePoolEntry]:
+    """Pool rows already displayed to this session, newest first."""
+    return list(db.exec(
+        select(NamePoolEntry)
+        .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == True)  # noqa: E712
+        .order_by(NamePoolEntry.id.desc())
+    ).all())
+
+
+def get_shown_names(db: Session, session_id: str) -> list[str]:
+    """Names this session has already been shown."""
+    return list(db.exec(
+        select(NamePoolEntry.name)
+        .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == True)  # noqa: E712
+    ).all())
 
 
 def pop_unshown_entries(db: Session, session_id: str, count: int) -> list[NamePoolEntry]:
@@ -245,3 +284,22 @@ def count_unshown_entries(db: Session, session_id: str) -> int:
         select(NamePoolEntry.id)
         .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == False)  # noqa: E712
     ).all())
+
+
+def get_pool_names(db: Session, session_id: str) -> list[str]:
+    """Every name ever pooled for this session (shown or not)."""
+    return list(db.exec(
+        select(NamePoolEntry.name).where(NamePoolEntry.session_id == session_id)
+    ).all())
+
+
+def clear_unshown_entries(db: Session, session_id: str) -> None:
+    """Delete pool entries the user hasn't seen (used when parameters change)."""
+    rows = db.exec(
+        select(NamePoolEntry)
+        .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == False)  # noqa: E712
+    ).all()
+    for row in rows:
+        db.delete(row)
+    if rows:
+        db.commit()

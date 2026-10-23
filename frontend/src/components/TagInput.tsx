@@ -2,7 +2,6 @@
 
 import { useState, KeyboardEvent } from "react";
 import { X } from "lucide-react";
-import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 interface TagInputProps {
@@ -39,7 +38,7 @@ export function TagInput({ value, onChange, placeholder, className }: TagInputPr
   return (
     <div
       className={cn(
-        "flex flex-wrap gap-1.5 min-h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-sm focus-within:ring-1 focus-within:ring-ring",
+        "flex flex-wrap gap-1.5 min-h-9 w-full rounded-md border border-input bg-card px-3 py-1.5 text-sm focus-within:ring-1 focus-within:ring-ring",
         className
       )}
     >
