@@ -25,9 +25,12 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional
 
+import math
 import os
 
+import httpx
 import numpy as np
+from openai import AsyncOpenAI
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent, RunContext
 from pydantic_ai.models.openai import OpenAIChatModel
@@ -55,9 +58,15 @@ def _count_syllables(name: str) -> int:
 
 
 def _make_model() -> OpenAIChatModel:
-    model_name = os.getenv("LLM_MODEL", "gemma4")
+    model_name = os.getenv("LLM_MODEL", "gemma4:latest")
     base_url = os.getenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1")
-    return OpenAIChatModel(model_name, provider=OpenAIProvider(base_url=base_url, api_key="ollama"))
+    # Short connect timeout so an unreachable Ollama fails in seconds, not minutes; long read
+    # timeout because local models can take a while to answer.
+    client = AsyncOpenAI(
+        base_url=base_url, api_key="ollama", max_retries=0,
+        timeout=httpx.Timeout(180.0, connect=5.0),
+    )
+    return OpenAIChatModel(model_name, provider=OpenAIProvider(openai_client=client))
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +121,31 @@ class PreferenceProfile(BaseModel):
     rejected_names: list[str]
 
 
+def _make_pref_model(deps: "NameGenDeps", liked: list[str], rejected: list[str]):
+    from model_source.origin_classifier import predict_origin
+    from preferences import PreferenceModel
+
+    return PreferenceModel(
+        liked, rejected,
+        embed=deps.vector_search.get_embedding,
+        origin=lambda n: predict_origin(n)["origin"],
+        stats=deps.dataset.best_stats,
+    )
+
+
+def build_constraints(data: Any, deps: "NameGenDeps"):
+    """Hard constraints for a request, using the dataset to verify names are real."""
+    from constraints import Constraints
+    from phonetics import check_clash
+
+    return Constraints.from_request(
+        data,
+        rejected=set(deps._rejected_names),
+        known_count=deps.dataset.known_count,
+        clash_fn=check_clash,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Agent deps (injected at call time by app.py)
 # ---------------------------------------------------------------------------
@@ -127,6 +161,7 @@ class NameGenDeps:
     _rejected_embeddings: list = field(default_factory=list)  # list[np.ndarray]
     _liked_names: list = field(default_factory=list)          # list[str], parallel to _liked_embeddings
     _rejected_names: list = field(default_factory=list)       # list[str], parallel to _rejected_embeddings
+    pref_model: Optional[Any] = field(default=None)           # preferences.PreferenceModel
 
     async def emit(self, message: str, detail: str = "") -> None:
         if self.progress_queue is not None:
@@ -298,6 +333,7 @@ async def get_preference_profile(ctx: RunContext[NameGenDeps]) -> PreferenceProf
     ctx.deps._rejected_embeddings = rejected_embs
     ctx.deps._liked_names = list(liked)
     ctx.deps._rejected_names = list(rejected)
+    ctx.deps.pref_model = _make_pref_model(ctx.deps, liked, rejected)
 
     if not liked:
         return PreferenceProfile(
@@ -407,100 +443,8 @@ async def check_phonetic_clash(
         jaro_winkler score, boolean clashes verdict, and a plain-English reason.
     """
     await ctx.deps.emit("Checking phonetic clash", f"{name_a} vs {name_b}")
-    import jellyfish
-    import pronouncing
-
-    _VOWELS = {"AA","AE","AH","AO","AW","AY","EH","ER","EY","IH","IY","OW","OY","UH","UW"}
-
-    def _phones(name: str) -> list[str] | None:
-        entries = pronouncing.phones_for_word(name.lower())
-        if entries:
-            return [p.rstrip("012") for p in entries[0].split()]
-        return None
-
-    def _phoneme_dist(a: list[str], b: list[str]) -> float:
-        m, n = len(a), len(b)
-        row = list(range(n + 1))
-        for i in range(1, m + 1):
-            prev, row[0] = row[0], i
-            for j in range(1, n + 1):
-                prev, row[j] = row[j], prev if a[i-1] == b[j-1] else 1 + min(prev, row[j], row[j-1])
-        return row[n] / max(m, n, 1)
-
-    def _rhyme_tail(phones: list[str]) -> tuple:
-        for i in range(len(phones) - 1, -1, -1):
-            if phones[i] in _VOWELS:
-                return tuple(phones[i:])
-        return ()
-
-    def _suffix_overlap(a: list[str], b: list[str]) -> bool:
-        """True if the shorter sequence is a phonemic suffix of the longer (≥3 phonemes)."""
-        short, long = (a, b) if len(a) <= len(b) else (b, a)
-        return len(short) >= 3 and list(long[-len(short):]) == list(short)
-
-    phones_a = _phones(name_a)
-    phones_b = _phones(name_b)
-    jw = round(jellyfish.jaro_winkler_similarity(name_a.lower(), name_b.lower()), 3)
-
-    if phones_a and phones_b:
-        dist = round(_phoneme_dist(phones_a, phones_b), 3)
-        tail_a, tail_b = _rhyme_tail(phones_a), _rhyme_tail(phones_b)
-        rhymes = len(tail_a) >= 2 and tail_a == tail_b
-        suffix = _suffix_overlap(phones_a, phones_b)
-        clashes = dist < 0.45 or rhymes or suffix
-
-        if dist < 0.45:
-            reason = (
-                f"Phonemically very similar (distance={dist:.2f}) — "
-                f"/{' '.join(phones_a)}/ vs /{' '.join(phones_b)}/"
-            )
-        elif suffix:
-            reason = f"One name is phonemically contained in the other — easily confused when called together"
-        elif rhymes:
-            reason = f"Names rhyme (…{' '.join(tail_a)}) — easily confused when called together"
-        else:
-            reason = f"No significant clash (phoneme distance={dist:.2f}, Jaro-Winkler={jw:.2f})"
-
-        return {
-            "name_a": name_a,
-            "name_b": name_b,
-            "phonemes_a": phones_a,
-            "phonemes_b": phones_b,
-            "phoneme_distance": dist,
-            "rhymes": rhymes,
-            "suffix_overlap": suffix,
-            "jaro_winkler": jw,
-            "clashes": clashes,
-            "reason": reason,
-        }
-
-    # Fallback for names not in CMUdict (foreign-origin names)
-    meta_a = jellyfish.metaphone(name_a)
-    meta_b = jellyfish.metaphone(name_b)
-    soundex_a = jellyfish.soundex(name_a)
-    soundex_b = jellyfish.soundex(name_b)
-    clashes = (meta_a == meta_b) or (soundex_a == soundex_b) or (jw > 0.85)
-
-    if meta_a == meta_b:
-        reason = f"Same Metaphone code ({meta_a}) — names sound identical (string fallback)"
-    elif soundex_a == soundex_b:
-        reason = f"Same Soundex code ({soundex_a}) — phonetically equivalent (string fallback)"
-    elif jw > 0.85:
-        reason = f"High string similarity ({jw:.2f}) — easily confused (string fallback)"
-    else:
-        reason = f"No significant clash (Jaro-Winkler={jw:.2f}, string fallback — not in CMUdict)"
-
-    return {
-        "name_a": name_a,
-        "name_b": name_b,
-        "phonemes_a": None,
-        "phonemes_b": None,
-        "phoneme_distance": None,
-        "rhymes": None,
-        "jaro_winkler": jw,
-        "clashes": clashes,
-        "reason": reason,
-    }
+    from phonetics import check_clash
+    return check_clash(name_a, name_b)
 
 
 @research_agent.tool
@@ -592,29 +536,8 @@ async def score_name_tool(
 
     affinity: float | None = None
     nearest_liked: list[str] = []
-
-    if ctx.deps._liked_embeddings:
-        cand_emb = np.array(ctx.deps.vector_search.get_embedding(name))
-
-        def _cosine(a: np.ndarray, b: np.ndarray) -> float:
-            return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
-
-        # Build pool of (similarity, label, name) for all labeled examples
-        pool = [
-            (_cosine(cand_emb, emb), 1, n)
-            for emb, n in zip(ctx.deps._liked_embeddings, ctx.deps._liked_names)
-        ]
-        pool += [
-            (_cosine(cand_emb, emb), 0, n)
-            for emb, n in zip(ctx.deps._rejected_embeddings, ctx.deps._rejected_names)
-        ]
-
-        pool.sort(key=lambda x: x[0], reverse=True)
-        k = min(5, len(pool))
-        top_k = pool[:k]
-
-        affinity = sum(label for _, label, _ in top_k) / k
-        nearest_liked = [n for _, label, n in top_k if label == 1]
+    if ctx.deps.pref_model is not None:
+        affinity, nearest_liked = ctx.deps.pref_model.affinity(name)
 
     result = score_name(
         name,
@@ -766,245 +689,450 @@ async def run_smart_pipeline(prompt: str, deps: NameGenDeps) -> RankedNamesOutpu
 
 
 # ---------------------------------------------------------------------------
-# Fast pipeline — pre-compute deterministic data, then single LLM synthesis call
+# Fast pipeline — deterministic, constraint-checked candidates + one LLM blurb call
 # ---------------------------------------------------------------------------
+#
+# Candidates are drawn from real names in the dataset, hard-filtered by the user's
+# constraints, and ranked by the learned preference model. The LLM never chooses or
+# invents names; it only writes meaning / nickname / why for names already selected.
+
+_VALID_ORIGINS = {"arabic", "celtic", "eastasian", "germanic", "greek",
+                  "hebrew", "latin", "nordic", "sanskrit", "slavic"}
+
+# Stated family backgrounds -> the origin classes the classifier / char model know
+_ORIGIN_ALIASES = {
+    "celtic": "celtic", "irish": "celtic", "scottish": "celtic", "scots": "celtic",
+    "welsh": "celtic", "gaelic": "celtic", "breton": "celtic",
+    "german": "germanic", "dutch": "germanic", "english": "germanic", "anglo": "germanic",
+    "italian": "latin", "spanish": "latin", "french": "latin", "portuguese": "latin",
+    "latin": "latin", "roman": "latin", "romanian": "latin", "hispanic": "latin",
+    "russian": "slavic", "polish": "slavic", "czech": "slavic", "ukrainian": "slavic",
+    "slavic": "slavic", "serbian": "slavic", "croatian": "slavic", "bulgarian": "slavic",
+    "japanese": "eastasian", "chinese": "eastasian", "korean": "eastasian",
+    "vietnamese": "eastasian", "asian": "eastasian",
+    "arabic": "arabic", "arab": "arabic", "persian": "arabic", "turkish": "arabic",
+    "muslim": "arabic", "middle eastern": "arabic",
+    "jewish": "hebrew", "hebrew": "hebrew", "israeli": "hebrew", "biblical": "hebrew",
+    "norwegian": "nordic", "swedish": "nordic", "danish": "nordic", "icelandic": "nordic",
+    "finnish": "nordic", "scandinavian": "nordic", "nordic": "nordic",
+    "indian": "sanskrit", "sanskrit": "sanskrit", "hindu": "sanskrit",
+    "greek": "greek",
+}
+
+
+def resolve_origin(background: str | None) -> str | None:
+    """Map free-text family background (e.g. 'Irish-American') to a known origin class."""
+    text = (background or "").lower()
+    for alias, origin in _ORIGIN_ALIASES.items():
+        if alias in text:
+            return origin
+    return None
+
 
 _SYNTHESIS_SYSTEM_PROMPT = """\
-You are a baby name consultant. You will receive a list of pre-scored baby name candidates \
-with all objective data already computed (origin, trend, scores).
+You are a baby name consultant. You receive a family's context and a fixed list of \
+already-selected baby names with their data. Write a short entry for EACH name, \
+in the same order. Do not add, remove, rename or reorder names.
 
-Your ONLY job:
-1. Pick the best 5 candidates for this specific family.
-2. For each picked name write three fields: meaning, nickname, why_this_name.
-3. Output ONLY a JSON object — no explanation, no markdown.
+The origin label is a rough machine-learning guess and can be wrong. Write meaning from \
+your own knowledge of the name's etymology; if you are unsure, say so plainly rather than guess.
 
-Rules:
+For each name:
+- origin: the language/culture it comes from, 1-2 words (e.g. "Irish", "Latin", "Hebrew"). \
+Use your own knowledge, not the machine label.
 - meaning: 1 sentence on etymology and cultural significance.
-- nickname: the most natural short form (use the full name if none exists).
-- why_this_name: 1-2 sentences citing the trend direction and score provided.
-- uniqueness: a float 0.0–1.0 (0 = very common, 1 = very rare); infer from trend + total_count.
-- Copy all other fields (name, origin, score, score_breakdown) EXACTLY from the input.
-- Output ONLY valid JSON matching this structure:
+- nickname: the most natural short form (the full name if none exists).
+- why_this_name: 1-2 sentences tying the name to this family — cite the trend, \
+the sound/length fit, and (if given) the liked names it resembles.
 
-{
-  "candidates": [
-    {
-      "name": "...",
-      "meaning": "...",
-      "origin": "...",
-      "uniqueness": 0.6,
-      "nickname": "...",
-      "score": 0.85,
-      "score_breakdown": {"trend": 0.9, "length": 0.8, "letter": 0.8, "style": 0.8, "affinity": 0.0},
-      "why_this_name": "..."
-    }
-  ]
-}\
+Output ONLY a JSON object: {"blurbs": [{"name": "...", "origin": "...", "meaning": "...", \
+"nickname": "...", "why_this_name": "..."}]}\
 """
 
-synthesis_agent: Agent[None, RankedNamesOutput] = Agent(
+
+class NameBlurb(BaseModel):
+    name: str
+    origin: str = ""
+    meaning: str
+    nickname: str
+    why_this_name: str
+
+
+class BlurbsOutput(BaseModel):
+    blurbs: list[NameBlurb]
+
+
+synthesis_agent: Agent[None, BlurbsOutput] = Agent(
     _make_model(),
-    output_type=RankedNamesOutput,
+    output_type=BlurbsOutput,
     system_prompt=_SYNTHESIS_SYSTEM_PROMPT,
     retries=3,
     model_settings=ModelSettings(temperature=0.3),
 )
 
 
-def _build_fallback_output(candidates: list[dict]) -> RankedNamesOutput:
+def _uniqueness(total_count: int) -> float:
+    """0 = very common, 1 = very rare, from lifetime usage on a log scale."""
+    import math
+    return round(max(0.0, min(1.0, 1 - math.log10(max(total_count, 1)) / 6.5)), 2)
+
+
+def _candidate_from_scored(c: dict, blurb: NameBlurb | None = None) -> NameCandidate:
+    bd = c.get("score_breakdown", {})
+    why = blurb.why_this_name if blurb else ""
+    nearest = c.get("nearest_liked") or []
+    if not why:
+        why = f"{c['trend'].capitalize()} in popularity; scored {c['score']:.2f}."
+        if nearest:
+            why += f" Similar to your liked names: {', '.join(nearest)}."
+    return NameCandidate(
+        name=c["name"],
+        meaning=blurb.meaning if blurb else "–",
+        origin=(blurb.origin.strip().lower() if blurb and 0 < len(blurb.origin.strip()) <= 24
+                else c.get("origin", "unknown")),
+        uniqueness=_uniqueness(c.get("total_count", 0)),
+        nickname=(blurb.nickname if blurb else "") or c["name"],
+        score=c.get("score", 0.5),
+        score_breakdown=ScoreBreakdown(
+            trend=bd.get("trend", 0.5),
+            length=bd.get("length", 0.5),
+            letter=bd.get("letter", 0.5),
+            style=bd.get("style", 0.5),
+            affinity=bd.get("affinity", 0.0),
+        ),
+        why_this_name=why,
+    )
+
+
+def _build_fallback_output(candidates: list[dict], n: int = 5) -> RankedNamesOutput:
     """No-LLM fallback: wrap pre-scored dicts into NameCandidate objects."""
-    result = []
-    for c in candidates[:5]:
-        bd = c.get("score_breakdown", {})
-        result.append(NameCandidate(
-            name=c["name"],
-            meaning="–",
-            origin=c.get("origin", "unknown"),
-            uniqueness=0.5,
-            nickname=c["name"],
-            score=c.get("score", 0.5),
-            score_breakdown=ScoreBreakdown(
-                trend=bd.get("trend", 0.5),
-                length=bd.get("length", 0.5),
-                letter=bd.get("letter", 0.5),
-                style=bd.get("style", 0.5),
-                affinity=bd.get("affinity", 0.0),
-            ),
-            why_this_name="Selected by ML scoring.",
-        ))
-    return RankedNamesOutput(candidates=result)
+    return RankedNamesOutput(candidates=[_candidate_from_scored(c) for c in candidates[:n]])
+
+
+_TOP_BY_TASTE = 70
+
+
+def _is_short_form(key: str, liked_lower: set[str]) -> bool:
+    """True for a nickname/long form of a liked name (Theo vs Theodore): not a new idea."""
+    return any(len(key) >= 3 and len(other) >= 3 and (other.startswith(key) or key.startswith(other))
+               for other in liked_lower)
+
+
+class HeritageNames(BaseModel):
+    names: list[str]
+
+
+heritage_agent: Agent[None, HeritageNames] = Agent(
+    _make_model(),
+    output_type=HeritageNames,
+    system_prompt=(
+        "You know baby names from many cultures. Given a heritage and a gender, list real, "
+        "well-used first names traditional in that heritage and used in English-speaking "
+        "countries today — a mix of familiar and distinctive. First names only, no nicknames "
+        'or invented names. Output ONLY JSON: {"names": ["...", "..."]}'
+    ),
+    retries=1,
+    model_settings=ModelSettings(temperature=0.4),
+)
+_HERITAGE_CACHE: dict[tuple[str, str], list[str]] = {}
+
+
+async def heritage_names(background: str, sex: str, n: int = 40) -> list[str]:
+    """Names traditional for a stated heritage, from the LLM (cached; [] if it is unreachable)."""
+    key = (background.strip().lower(), sex)
+    if key not in _HERITAGE_CACHE:
+        try:
+            who = "girls" if sex == "F" else "boys"
+            res = await asyncio.wait_for(
+                heritage_agent.run(f"Heritage: {background}\nFor: {who}\nList {n} names."), timeout=60
+            )
+            names = [x.strip().title() for x in res.output.names if x.strip().isalpha()]
+        except Exception as exc:
+            print(f"[agents] heritage lookup failed ({type(exc).__name__}); using classifier only", flush=True)
+            return []
+        _HERITAGE_CACHE[key] = names
+    return _HERITAGE_CACHE[key]
+_BG_CACHE: dict[tuple, list] = {}
+
+
+def _background_profiles(dataset: Any, sex: str) -> list[dict]:
+    """Profiles of the ~5000 most-used names for a sex: what an 'average' name looks like."""
+    from preferences import name_profile
+
+    key = (id(dataset), sex)
+    if key not in _BG_CACHE:
+        rows = dataset.sex_stats(sex)
+        names = [n for n, _ in dataset.names_for(sex, 1000)[:5000]]
+        _BG_CACHE[key] = [name_profile(n, rows.get(n)) for n in names]
+    return _BG_CACHE[key]
 
 
 async def precompute_candidates(
-    gender: str,
     deps: NameGenDeps,
+    constraints: Any,
     cultural_background: str | None = None,
-    siblings: list[str] | None = None,
     preferred_length: str | None = None,
     preferred_letter: str | None = None,
     styles: list[str] | None = None,
-    names_to_avoid: set[str] | None = None,
     n_candidates: int = 15,
+    sample_size: int = 150,
+    only: list[str] | None = None,
 ) -> list[dict]:
-    """Run all deterministic tools and return pre-scored candidate dicts — no LLM."""
+    """Return up to n_candidates valid, pre-scored, preference-ranked names — no LLM.
+
+    Every returned name has passed `constraints.violations` in full. With `only`, no
+    searching happens: just those names are validated and scored.
+    """
+    import random
+
+    import jellyfish
+
     from model_source.origin_classifier import predict_origin
     from model_source.statistical_model import score_name
 
-    sex = "F" if gender.lower() in ("girl", "female", "f") else "M"
-    exclude: set[str] = set(names_to_avoid or []) | set(deps._rejected_names)
+    sex = constraints.sex
+    cheap = lambda n: not constraints.violations(n, skip_phonetic=True)  # noqa: E731
 
-    # --- Seed candidate pool ---
-    pool: list[str] = []
+    # --- Seed 1: neighbours of recently liked names (what the user actually responds to) ---
+    seeds: list[str] = []
+    seen: set[str] = set()
+    heritage: set[str] = set()
 
-    if deps._liked_names:
-        seen: set[str] = set()
-        for liked_name in deps._liked_names[:3]:
-            results = deps.vector_search.search(liked_name, sex, top_k=8)
+    liked_lower = {n.lower() for n in deps._liked_names}   # already chosen — don't offer them back
+    import jellyfish as _jf
+    # ...nor spelling variants of anything already liked, shown, rejected or avoided
+    # (Vivian -> Vivianne, Reed -> Reid). Very short codes are too coarse (Leo/Lou), so
+    # those names are only blocked by exact match.
+    liked_codes = {c for c in (_jf.metaphone(n) for n in [*deps._liked_names, *constraints.exclude])
+                   if len(c) >= 2}
+
+    def _add(name: str) -> None:
+        key = name.lower()
+        if (key not in seen and key not in liked_lower
+                and _jf.metaphone(name) not in liked_codes and not _is_short_form(key, liked_lower)
+                and cheap(name)):
+            seen.add(key)
+            seeds.append(name.title())
+
+    origin_key = resolve_origin(cultural_background) or ""
+    if only is not None:
+        seeds = [n.title() for n in only]
+    else:
+        for liked_name in deps._liked_names[-5:]:
+            results = await asyncio.to_thread(deps.vector_search.search, liked_name, sex, 20)
             for r in results:
-                if r.name not in seen and r.name not in exclude:
-                    pool.append(r.name)
-                    seen.add(r.name)
+                _add(r.name)
 
-    if cultural_background:
-        origin_key = cultural_background.lower().strip()
-        valid_origins = {"arabic", "celtic", "eastasian", "germanic", "greek",
-                         "hebrew", "latin", "nordic", "sanskrit", "slavic"}
-        if origin_key in valid_origins:
+        # --- Seed 2: cultural character model, when a background was stated ---
+        if origin_key in _VALID_ORIGINS:
             try:
                 from model_source.char_model import generate_names
-                cultural = await asyncio.to_thread(generate_names, origin_key, n=8)
-                for name in cultural:
-                    if name not in exclude and name not in pool:
-                        pool.append(name)
+                for name in await asyncio.to_thread(generate_names, origin_key, n=10):
+                    _add(name)
             except Exception:
                 pass
 
-    if len(pool) < n_candidates:
-        pkl = "female_model.pkl" if sex == "F" else "male_model.pkl"
-        model = _load_markov(pkl)
-        for _ in range(n_candidates * 5):
-            name = model.make_short_sentence(max_chars=25, test_output=False, tries=100)
-            if name:
-                name = name.strip().title()
-                if name not in pool and name not in exclude:
-                    pool.append(name)
-            if len(pool) >= n_candidates * 2:
-                break
+        # --- Seed 2b: names the LLM knows are traditional for the stated heritage ---
+        if cultural_background:
+            for name in await heritage_names(cultural_background, sex):
+                heritage.add(name.lower())
+                _add(name)
 
-    # --- Score each candidate ---
-    def _cosine(a: np.ndarray, b: np.ndarray) -> float:
-        return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
+        # --- Seed 3: the real-name universe, filtered by every hard constraint ---
+        rows = deps.dataset.sex_stats(sex) if hasattr(deps.dataset, "sex_stats") else {}
+        want_rare = "unique" in (styles or [])
 
+        def in_use(n: str) -> bool:
+            # Names almost nobody has chosen lately (~<100 a year) feel obscure, not "real"
+            r = rows.get(n)
+            return want_rare or r is None or r.get("c20", 1e9) >= 100
+
+        universe = [
+            n for n, _ in await asyncio.to_thread(
+                deps.dataset.names_for, sex, constraints.min_known_count or 0
+            )
+            if n.lower() not in seen and cheap(n) and in_use(n)
+        ]
+        pm = deps.pref_model
+        quick = None
+        if pm is not None and pm.has_signal:
+            pm.set_background(await asyncio.to_thread(_background_profiles, deps.dataset, sex))
+            quick = pm.quick_score
+        elif styles:
+            from model_source.statistical_model import _style_score
+            quick = lambda n: _style_score(n, styles, rows.get(n))  # noqa: E731
+
+        if quick is not None:
+            # Rank the whole universe with the cheap score so the best matches can't be missed
+            # by a random draw; a little noise keeps repeat rounds from being identical.
+            universe = universe[:6000]
+            ranked = sorted(universe, key=lambda n: quick(n) + random.uniform(0, 0.04), reverse=True)
+            rest = ranked[_TOP_BY_TASTE:_TOP_BY_TASTE + 300]
+            for name in ranked[:_TOP_BY_TASTE] + random.sample(rest, min(15, len(rest))):
+                _add(name)
+        else:
+            if origin_key in _VALID_ORIGINS:
+                matching = [n for n in universe[:2000] if predict_origin(n)["origin"] == origin_key]
+                matched = set(matching)
+                universe = matching + [n for n in universe if n not in matched]
+            # Top by popularity for familiarity + a random draw from the long tail for variety
+            head_n = sample_size // 2
+            tail = universe[head_n:] if want_rare else universe[head_n:2500]
+            for name in universe[:head_n] + random.sample(tail, min(len(tail), sample_size - head_n)):
+                _add(name)
+
+    # --- Full validation (incl. phonetic clash) + scoring ---
     scored: list[dict] = []
-    for name in pool[:n_candidates * 2]:
+    for name in seeds:
+        if constraints.violations(name, allow_novel=False):
+            continue
         trend_data = await asyncio.to_thread(deps.dataset.get_trend, name, sex)
         trend = trend_data.get("trend", "unknown")
         origin_data = await asyncio.to_thread(predict_origin, name)
 
-        affinity: float | None = None
-        if deps._liked_embeddings:
-            cand_emb = np.array(await asyncio.to_thread(deps.vector_search.get_embedding, name))
-            pool_k = [
-                (_cosine(cand_emb, emb), 1) for emb in deps._liked_embeddings
-            ] + [
-                (_cosine(cand_emb, emb), 0) for emb in deps._rejected_embeddings
-            ]
-            pool_k.sort(key=lambda x: x[0], reverse=True)
-            top_k = pool_k[:5]
-            affinity = sum(lbl for _, lbl in top_k) / len(top_k)
+        affinity, nearest = (None, [])
+        if deps.pref_model is not None:
+            affinity, nearest = await asyncio.to_thread(deps.pref_model.affinity, name)
 
         result = score_name(
-            name, trend, preferred_length, preferred_letter, styles or [], affinity
+            name, trend, preferred_length, preferred_letter, styles or [], affinity, stats=trend_data
         )
+        total = result["total"]
+        # Small recognisability bonus: prefers the standard spelling over rare variants
+        total = min(1.0, total + 0.06 * max(0.0, min(1.0, (math.log10(max(trend_data.get("total_count", 1), 1)) - 3) / 3)))
+        if origin_key and origin_data["origin"] == origin_key:
+            total = min(1.0, total + 0.04)   # soft nudge: the origin classifier is imperfect
+        if name.lower() in heritage:
+            total = min(1.0, total + 0.10)   # the LLM named it as traditional for this heritage
         scored.append({
             "name": name,
             "origin": origin_data["origin"],
-            "score": result["total"],
+            "score": round(total, 3),
             "score_breakdown": result["scores"],
             "trend": trend,
             "total_count": trend_data.get("total_count", 0),
             "affinity": affinity,
+            "nearest_liked": nearest,
         })
 
     scored.sort(key=lambda x: x["score"], reverse=True)
-    return scored[:n_candidates]
+
+    # Drop spelling variants of an already-picked name (Aiden/Aidan/Ayden)
+    out: list[dict] = []
+    codes: set[str] = set()
+    for c in scored:
+        code = jellyfish.metaphone(c["name"])
+        if code in codes:
+            continue
+        codes.add(code)
+        out.append(c)
+        if len(out) >= n_candidates:
+            break
+    return out
 
 
 def build_synthesis_prompt(family_context: str, candidates: list[dict]) -> str:
     """Build the single LLM call prompt for the fast pipeline."""
-    lines = ["PRE-SCORED CANDIDATES (pick the best 5, write meaning/nickname/why for each):\n"]
+    lines = ["SELECTED NAMES (write an entry for each, in this order):\n"]
     for i, c in enumerate(candidates, 1):
-        bd = c.get("score_breakdown", {})
-        lines.append(
-            f"{i}. {c['name']}"
-            f"  origin={c['origin']}"
+        line = (
+            f"{i}. {c['name']}  origin={c['origin']}"
             f"  trend={c['trend']} (total_uses={c.get('total_count', 0):,})"
             f"  score={c['score']:.2f}"
-            f"  (trend={bd.get('trend', 0):.2f} len={bd.get('length', 0):.2f}"
-            f" letter={bd.get('letter', 0):.2f} style={bd.get('style', 0):.2f}"
-            f" affinity={bd.get('affinity', 0):.2f})"
         )
-
+        if c.get("nearest_liked"):
+            line += f"  resembles liked names: {', '.join(c['nearest_liked'])}"
+        lines.append(line)
     return f"{family_context}\n\n" + "\n".join(lines)
 
 
-async def run_fast_pipeline(data: Any, deps: NameGenDeps, family_context: str = "") -> RankedNamesOutput:
-    """Fast alternative to run_smart_pipeline.
+async def load_preferences(deps: NameGenDeps) -> None:
+    """Populate deps' liked/rejected lists and PreferenceModel from the session DB."""
+    if not deps.session_id:
+        return
+    from db import get_liked_names, get_rejected_names
+    if deps.db_session is not None:
+        liked = get_liked_names(deps.db_session, deps.session_id)
+        rejected = get_rejected_names(deps.db_session, deps.session_id)
+    else:
+        from db import engine
+        from sqlmodel import Session as _Session
+        with _Session(engine) as tmp_db:
+            liked = get_liked_names(tmp_db, deps.session_id)
+            rejected = get_rejected_names(tmp_db, deps.session_id)
+    deps._liked_names = list(liked)
+    deps._rejected_names = list(rejected)
+    deps.pref_model = await asyncio.to_thread(_make_pref_model, deps, liked, rejected)
 
-    Pre-computes all deterministic data (vector search, scoring, origin) in Python,
-    then makes ONE focused LLM call to write meaning/nickname/why and pick the top 5.
-    Typically 4-10× faster than the ReAct pipeline.
 
-    Args:
-        data: SmartNameRequest-like object with gender, background1, siblings, etc.
-        deps: NameGenDeps with vector_search, dataset, session_id, etc.
-        family_context: Pre-built family context string (from build_smart_prompt).
-                        If empty, a minimal context is built from data fields.
+async def run_fast_pipeline(
+    data: Any, deps: NameGenDeps, family_context: str = "", n: int = 5
+) -> RankedNamesOutput:
+    """Constraint-checked, preference-ranked names with LLM-written descriptions.
+
+    The top-n names are chosen deterministically; the one LLM call only writes
+    meaning/nickname/why. If it fails, the ML-only fallback text is used, so the
+    user always gets valid names.
     """
     await deps.emit("Loading preference profile")
-    # Load liked/rejected and compute embeddings (no LLM tool round-trip)
-    if deps.session_id:
-        if deps.db_session is not None:
-            from db import get_liked_names as _gln, get_rejected_names as _grn
-            liked = _gln(deps.db_session, deps.session_id)
-            rejected = _grn(deps.db_session, deps.session_id)
-        else:
-            from db import engine, get_liked_names as _gln, get_rejected_names as _grn
-            from sqlmodel import Session as _Session
-            with _Session(engine) as tmp_db:
-                liked = _gln(tmp_db, deps.session_id)
-                rejected = _grn(tmp_db, deps.session_id)
-        deps._liked_embeddings = [
-            np.array(deps.vector_search.get_embedding(n)) for n in liked
-        ]
-        deps._rejected_embeddings = [
-            np.array(deps.vector_search.get_embedding(n)) for n in rejected
-        ]
-        deps._liked_names = list(liked)
-        deps._rejected_names = list(rejected)
+    await load_preferences(deps)
 
-    await deps.emit("Pre-computing candidates", "scoring with ML models…")
+    constraints = build_constraints(data, deps)
+    await deps.emit("Finding names that fit your criteria", "filtering + ranking…")
     candidates = await precompute_candidates(
-        gender=getattr(data, "gender", "girl"),
-        deps=deps,
+        deps,
+        constraints,
         cultural_background=getattr(data, "background1", None) or getattr(data, "background2", None),
-        siblings=getattr(data, "siblings", None) or [],
         preferred_length=getattr(data, "length", None),
         preferred_letter=getattr(data, "starting_letter", None),
         styles=getattr(data, "styles", None) or [],
-        names_to_avoid=set(getattr(data, "names_to_avoid", None) or []),
+        n_candidates=max(n, 15),
     )
+    if not candidates:
+        raise ValueError(
+            "No names satisfy all of your constraints — try relaxing the starting letter, "
+            "length, or avoid list."
+        )
+    picked = candidates[:n]
 
     if not family_context:
-        gender = getattr(data, "gender", "unknown")
-        family_context = f"Baby's gender: {gender}"
+        family_context = f"Baby's gender: {getattr(data, 'gender', 'unknown')}"
 
-    synthesis_prompt = build_synthesis_prompt(family_context, candidates)
-
-    await deps.emit("Selecting and enriching top candidates", "LLM synthesis…")
+    await deps.emit("Writing descriptions", "LLM synthesis…")
+    blurbs: dict[str, NameBlurb] = {}
     try:
-        result = await synthesis_agent.run(synthesis_prompt)
-        return result.output
+        result = await synthesis_agent.run(build_synthesis_prompt(family_context, picked))
+        blurbs = {b.name.strip().lower(): b for b in result.output.blurbs}
     except Exception as exc:
-        print(f"[agents] synthesis_agent failed ({exc}), using ML fallback", flush=True)
-        return _build_fallback_output(candidates)
+        print(f"[agents] synthesis_agent failed ({exc}), using ML fallback text", flush=True)
+
+    out = [_candidate_from_scored(c, blurbs.get(c["name"].lower())) for c in picked]
+    return RankedNamesOutput(candidates=out)
+
+
+async def validate_candidates(
+    output: RankedNamesOutput, data: Any, deps: NameGenDeps, min_results: int = 3
+) -> RankedNamesOutput:
+    """Enforce hard constraints on an LLM-produced result, backfilling from the fast path.
+
+    Used for the ReAct pipeline, where the model may propose names that are invented,
+    wrong-sex, or break the user's parameters.
+    """
+    await load_preferences(deps)
+    constraints = build_constraints(data, deps)
+    kept = []
+    for c in output.candidates:
+        problems = constraints.violations(c.name)
+        if problems:
+            print(f"[agents] dropped {c.name!r}: {'; '.join(problems)}", flush=True)
+        else:
+            kept.append(c)
+
+    if len(kept) < min_results:
+        have = {c.name.lower() for c in kept}
+        extra = await precompute_candidates(deps, constraints, n_candidates=10)
+        kept += [_candidate_from_scored(c) for c in extra if c["name"].lower() not in have]
+        kept = kept[: max(len(output.candidates), min_results)]
+    if len(kept) < min_results:
+        raise ValueError("Could not find enough names that satisfy all constraints")
+    return RankedNamesOutput(candidates=kept[:5])

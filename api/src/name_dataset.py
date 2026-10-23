@@ -14,33 +14,109 @@ import pandas as pd
 
 
 class NameDataset:
+    """Per-name popularity statistics, precomputed once from the raw year-level data.
+
+    The raw dataset is ~1M rows, but every consumer only needs a handful of numbers per
+    (name, sex). Computing them at load time and discarding the raw frame keeps the
+    resident set small (important in a memory-capped container) and makes lookups O(1).
+    """
+
     def __init__(self) -> None:
-        self._df: Optional[pd.DataFrame] = None  # loaded lazily
+        self._stats: Optional[pd.DataFrame] = None  # indexed by (Names, Sex); loaded lazily
         self._trend_cache: dict[tuple, dict] = {}
+        self._totals: Optional[dict[tuple, int]] = None  # (Name, SEX) -> lifetime count
+        self._by_sex: dict[str, dict[str, dict]] = {}    # SEX -> name -> stats row
 
     def _ensure_loaded(self) -> None:
-        if self._df is not None:
+        if self._stats is not None:
             return
         from datasets import load_dataset
 
         raw = load_dataset("jbrazzy/baby_names", split="train").to_pandas()
-        # Group by name + sex + year, sum count (in case of duplicates within a year)
-        self._df = (
-            raw.groupby(["Names", "Sex", "Year"], as_index=False)
-            .agg(count=("Count", "sum"))
+        raw["Names"] = raw["Names"].str.title()
+        raw["Sex"] = raw["Sex"].str.upper()
+        yearly = (
+            raw.groupby(["Names", "Sex", "Year"], as_index=False)["Count"].sum()
+            .rename(columns={"Count": "count"})
         )
+        del raw
+        self._stats = self._build_stats(yearly)
+
+    @staticmethod
+    def _build_stats(yearly: pd.DataFrame) -> pd.DataFrame:
+        """One row per (Names, Sex): total/peak/recent counts, years active, and trend."""
+        keys = ["Names", "Sex"]
+        g = yearly.sort_values(keys + ["Year"]).reset_index(drop=True)
+        grp = g.groupby(keys, sort=True)
+
+        out = grp.agg(total_count=("count", "sum"), n_years=("Year", "nunique"))
+        # First row holding each group's max count (earliest year wins ties)
+        peak = g.loc[grp["count"].idxmax().to_numpy(), keys + ["Year", "count"]].set_index(keys)
+        out["peak_year"] = peak["Year"]
+        out["peak_count"] = peak["count"]
+        # "Recent" = the name's last five recorded years
+        out["recent_count"] = g.groupby(keys).tail(5).groupby(keys)["count"].sum()
+
+        # Trend: mean annual count 2015–2019 vs 2010–2014 (each needs ≥ 2 recorded years)
+        def window(lo: int, hi: int, tag: str) -> pd.DataFrame:
+            w = g[g["Year"].between(lo, hi)].groupby(keys)["count"].agg(["mean", "size"])
+            return w.rename(columns={"mean": f"{tag}_avg", "size": f"{tag}_n"})
+
+        out = out.join(window(2015, 2019, "recent")).join(window(2010, 2014, "earlier"))
+        known = (out["recent_n"] >= 2) & (out["earlier_n"] >= 2) & (out["earlier_avg"] > 0)
+        trend = pd.Series("unknown", index=out.index)
+        trend[known & (out["recent_avg"] > out["earlier_avg"] * 1.1)] = "rising"
+        trend[known & (out["recent_avg"] < out["earlier_avg"] * 0.9)] = "falling"
+        trend[known & (trend == "unknown")] = "stable"
+        out["trend"] = trend
+
+        # Shape of the usage curve: first year seen, and mean annual count in three eras
+        # (1970s, 1990s, 2015+). Missing years count as zero, so rare names score ~0.
+        out["first_year"] = g.groupby(keys)["Year"].min()
+        for lo, hi, tag in ((1970, 1979, "c70"), (1990, 1999, "c90"), (2015, 2021, "c20")):
+            w = g[g["Year"].between(lo, hi)].groupby(keys)["count"].sum() / (hi - lo + 1)
+            out[tag] = w
+        out[["c70", "c90", "c20"]] = out[["c70", "c90", "c20"]].fillna(0.0)
+
+        return out[["total_count", "n_years", "peak_year", "peak_count", "recent_count", "trend",
+                    "first_year", "c70", "c90", "c20"]]
+
+    def _ensure_totals(self) -> dict[tuple, int]:
+        if self._totals is None:
+            self._ensure_loaded()
+            self._totals = {k: int(v) for k, v in self._stats["total_count"].items()}
+        return self._totals
+
+    def sex_stats(self, sex: str) -> dict[str, dict]:
+        """name -> stats row (total_count, peak_year, trend, ...) for one sex, built once."""
+        sex_upper = sex.strip().upper()
+        if sex_upper not in self._by_sex:
+            self._ensure_loaded()
+            rows = self._stats.xs(sex_upper, level="Sex")
+            self._by_sex[sex_upper] = rows.to_dict("index")
+        return self._by_sex[sex_upper]
+
+    def best_stats(self, name: str) -> Optional[dict]:
+        """Stats row for whichever sex uses this name more (None if it never appears)."""
+        key = name.strip().title()
+        rows = [self.sex_stats(s).get(key) for s in ("F", "M")]
+        rows = [r for r in rows if r]
+        return max(rows, key=lambda r: r["total_count"]) if rows else None
+
+    def known_count(self, name: str, sex: str) -> int:
+        """Lifetime usage count for name+sex (0 if the name never appears in the data)."""
+        return self._ensure_totals().get((name.strip().title(), sex.strip().upper()), 0)
+
+    def names_for(self, sex: str, min_count: int = 0) -> list[tuple[str, int]]:
+        """All (name, lifetime_count) for a sex with at least min_count uses, most used first."""
+        sex_upper = sex.strip().upper()
+        rows = [(n, c) for (n, s), c in self._ensure_totals().items() if s == sex_upper and c >= min_count]
+        rows.sort(key=lambda r: r[1], reverse=True)
+        return rows
 
     def get_popular_names(self, sex: str, top_n: int = 30) -> list[str]:
         """Return the top N most-used names for the given sex, by total historical count."""
-        self._ensure_loaded()
-        sex_upper = sex.strip().upper()
-        agg = (
-            self._df[self._df["Sex"].str.upper() == sex_upper]
-            .groupby("Names", as_index=False)["count"].sum()
-            .sort_values("count", ascending=False)
-            .head(top_n)
-        )
-        return agg["Names"].tolist()
+        return [n for n, _ in self.names_for(sex)[:top_n]]
 
     def get_trend(self, name: str, sex: str) -> dict:
         """Return popularity trend data for a given name and sex.
@@ -54,7 +130,7 @@ class NameDataset:
 
         Returns:
             Dict with keys: name, sex, total_count, peak_year, peak_count,
-            trend ("rising"|"falling"|"stable"|"unknown"), recent_count.
+            trend ("rising"|"falling"|"stable"|"unknown"), recent_count, n_years.
         """
         self._ensure_loaded()
 
@@ -65,12 +141,9 @@ class NameDataset:
         if cache_key in self._trend_cache:
             return self._trend_cache[cache_key]
 
-        subset = self._df[
-            (self._df["Names"].str.title() == name_title)
-            & (self._df["Sex"].str.upper() == sex_upper)
-        ]
-
-        if subset.empty:
+        try:
+            row = self._stats.loc[(name_title, sex_upper)]
+        except KeyError:
             return {
                 "name": name_title,
                 "sex": sex_upper,
@@ -82,42 +155,19 @@ class NameDataset:
                 "note": "Name not found in dataset",
             }
 
-        total_count = int(subset["count"].sum())
-        peak_row = subset.loc[subset["count"].idxmax()]
-        peak_year = int(peak_row["Year"])
-        peak_count = int(peak_row["count"])
-
-        # Last 5 years in the dataset for "recent" (dynamically determined)
-        all_years = sorted(subset["Year"].unique())
-        recent_years = all_years[-5:] if len(all_years) >= 5 else all_years
-        recent_count = int(subset[subset["Year"].isin(recent_years)]["count"].sum())
-
-        # Trend: compare 2015–2019 vs 2010–2014 averages
-        recent_window = subset[subset["Year"].between(2015, 2019)]["count"]
-        earlier_window = subset[subset["Year"].between(2010, 2014)]["count"]
-
-        if len(recent_window) < 2 or len(earlier_window) < 2:
-            trend = "unknown"
-        else:
-            recent_avg = recent_window.mean()
-            earlier_avg = earlier_window.mean()
-            if earlier_avg == 0:
-                trend = "unknown"
-            elif recent_avg > earlier_avg * 1.1:
-                trend = "rising"
-            elif recent_avg < earlier_avg * 0.9:
-                trend = "falling"
-            else:
-                trend = "stable"
-
         result = {
             "name": name_title,
             "sex": sex_upper,
-            "total_count": total_count,
-            "peak_year": peak_year,
-            "peak_count": peak_count,
-            "trend": trend,
-            "recent_count": recent_count,
+            "total_count": int(row["total_count"]),
+            "peak_year": int(row["peak_year"]),
+            "peak_count": int(row["peak_count"]),
+            "trend": str(row["trend"]),
+            "recent_count": int(row["recent_count"]),
+            "n_years": int(row["n_years"]),
+            "first_year": int(row["first_year"]),
+            "c70": float(row["c70"]),
+            "c90": float(row["c90"]),
+            "c20": float(row["c20"]),
         }
         self._trend_cache[cache_key] = result
         return result

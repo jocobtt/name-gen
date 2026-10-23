@@ -1,12 +1,12 @@
 "use client";
 
-import { FormState, NameCandidate } from "@/lib/types";
+import { useState } from "react";
+import { FormState } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Separator } from "@/components/ui/separator";
 import { TagInput } from "@/components/TagInput";
-import { Loader2, X } from "lucide-react";
+import { ChevronDown, Loader2 } from "lucide-react";
 
 const STYLE_OPTIONS = [
   { value: "classic", label: "Classic" },
@@ -27,11 +27,10 @@ const LENGTH_OPTIONS = [
 
 interface NameFormProps {
   form: FormState;
-  likedNames: string[];
   loading: boolean;
+  submitLabel: string;
   onFormChange: (updates: Partial<FormState>) => void;
   onSubmit: () => void;
-  onRemoveLiked: (name: string) => void;
 }
 
 function ToggleGroup({
@@ -131,19 +130,21 @@ function Field({
   );
 }
 
-export function NameForm({
-  form,
-  likedNames,
-  loading,
-  onFormChange,
-  onSubmit,
-  onRemoveLiked,
-}: NameFormProps) {
+export function NameForm({ form, loading, submitLabel, onFormChange, onSubmit }: NameFormProps) {
   const genderOptions = [
     { value: "girl", label: "Girl" },
     { value: "boy", label: "Boy" },
     { value: "unisex", label: "Unisex" },
   ];
+
+  // Everything beyond gender / last name / siblings is optional, so it starts tucked away —
+  // unless saved answers already live there, in which case the user should see them.
+  const hasAdvanced = Boolean(
+    form.name1 || form.name2 || form.background1 || form.background2 || form.traditions ||
+      form.styles.length || form.length || form.startingLetter || form.namesToAvoid.length
+  );
+  const [userToggled, setUserToggled] = useState<boolean | null>(null);
+  const showMore = userToggled ?? hasAdvanced;
 
   return (
     <form
@@ -153,8 +154,7 @@ export function NameForm({
       }}
       className="space-y-4"
     >
-      {/* Baby */}
-      <Section title="Baby">
+      <Section title="About the baby">
         <Field label="Gender">
           <ToggleGroup
             options={genderOptions}
@@ -162,149 +162,134 @@ export function NameForm({
             onChange={(v) => onFormChange({ gender: v || "girl" })}
           />
         </Field>
-      </Section>
-
-      {/* Parents */}
-      <Section title="Parents">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="space-y-3">
-            <Field label="Parent 1 Name">
-              <Input
-                value={form.name1}
-                onChange={(e) => onFormChange({ name1: e.target.value })}
-                placeholder="First name"
-              />
-            </Field>
-            <Field label="Parent 1 Cultural Background" hint="e.g. Irish, Japanese, Nigerian">
-              <Input
-                value={form.background1}
-                onChange={(e) => onFormChange({ background1: e.target.value })}
-                placeholder="Cultural background"
-              />
-            </Field>
-          </div>
-          <div className="space-y-3">
-            <Field label="Parent 2 Name">
-              <Input
-                value={form.name2}
-                onChange={(e) => onFormChange({ name2: e.target.value })}
-                placeholder="First name"
-              />
-            </Field>
-            <Field label="Parent 2 Cultural Background" hint="e.g. Greek, Korean, Mexican">
-              <Input
-                value={form.background2}
-                onChange={(e) => onFormChange({ background2: e.target.value })}
-                placeholder="Cultural background"
-              />
-            </Field>
-          </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field label="Baby's last name" hint="Checks how the name flows and sounds">
+            <Input
+              value={form.lastName}
+              onChange={(e) => onFormChange({ lastName: e.target.value })}
+              placeholder="Last name"
+            />
+          </Field>
+          <Field label="Siblings' names" hint="Press Enter to add — avoids similar-sounding names">
+            <TagInput
+              value={form.siblings}
+              onChange={(siblings) => onFormChange({ siblings })}
+              placeholder="Add sibling name…"
+            />
+          </Field>
         </div>
-        <Field label="Baby's Last Name" hint="Used to check name flow and initials">
-          <Input
-            value={form.lastName}
-            onChange={(e) => onFormChange({ lastName: e.target.value })}
-            placeholder="Last name"
-          />
-        </Field>
       </Section>
 
-      {/* Family */}
-      <Section title="Family">
-        <Field label="Siblings' Names" hint="Type a name and press Enter to add">
-          <TagInput
-            value={form.siblings}
-            onChange={(siblings) => onFormChange({ siblings })}
-            placeholder="Add sibling name..."
-          />
-        </Field>
-        <Field label="Naming Traditions" hint="e.g. Always have a middle name, named after grandparents">
-          <Input
-            value={form.traditions}
-            onChange={(e) => onFormChange({ traditions: e.target.value })}
-            placeholder="Naming traditions"
-          />
-        </Field>
-      </Section>
+      <button
+        type="button"
+        onClick={() => setUserToggled(!showMore)}
+        aria-expanded={showMore}
+        className="mx-auto flex items-center gap-1.5 rounded-full border bg-card px-4 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+      >
+        {showMore ? "Fewer options" : "More options"}
+        <span className="hidden text-xs font-normal sm:inline">
+          — heritage, style, length, names to avoid
+        </span>
+        <ChevronDown className={`size-4 transition-transform ${showMore ? "rotate-180" : ""}`} />
+      </button>
 
-      {/* Preferences */}
-      <Section title="Style Preferences">
-        <Field label="Name Style">
-          <ChipGroup
-            options={STYLE_OPTIONS}
-            value={form.styles}
-            onChange={(styles) => onFormChange({ styles })}
-          />
-        </Field>
-        <Field label="Name Length">
-          <ToggleGroup
-            options={LENGTH_OPTIONS}
-            value={form.length}
-            onChange={(length) => onFormChange({ length })}
-          />
-        </Field>
-        <Field label="Preferred Starting Letter" hint="Optional — one letter only">
-          <Input
-            value={form.startingLetter}
-            onChange={(e) =>
-              onFormChange({
-                startingLetter: e.target.value.replace(/[^a-zA-Z]/g, "").slice(0, 1).toUpperCase(),
-              })
-            }
-            placeholder="e.g. A"
-            maxLength={1}
-            className="max-w-20"
-          />
-        </Field>
-      </Section>
+      {showMore && (
+        <>
+          <Section title="Parents & heritage">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-3">
+                <Field label="Parent 1 name">
+                  <Input
+                    value={form.name1}
+                    onChange={(e) => onFormChange({ name1: e.target.value })}
+                    placeholder="First name"
+                  />
+                </Field>
+                <Field label="Parent 1 background" hint="e.g. Irish, Japanese, Nigerian">
+                  <Input
+                    value={form.background1}
+                    onChange={(e) => onFormChange({ background1: e.target.value })}
+                    placeholder="Cultural background"
+                  />
+                </Field>
+              </div>
+              <div className="space-y-3">
+                <Field label="Parent 2 name">
+                  <Input
+                    value={form.name2}
+                    onChange={(e) => onFormChange({ name2: e.target.value })}
+                    placeholder="First name"
+                  />
+                </Field>
+                <Field label="Parent 2 background" hint="e.g. Greek, Korean, Mexican">
+                  <Input
+                    value={form.background2}
+                    onChange={(e) => onFormChange({ background2: e.target.value })}
+                    placeholder="Cultural background"
+                  />
+                </Field>
+              </div>
+            </div>
+            <Field label="Naming traditions" hint="e.g. Always have a middle name, named after grandparents">
+              <Input
+                value={form.traditions}
+                onChange={(e) => onFormChange({ traditions: e.target.value })}
+                placeholder="Naming traditions"
+              />
+            </Field>
+          </Section>
 
-      {/* Names to Avoid */}
-      <Section title="Names to Avoid">
-        <Field label="Already ruled out" hint="Type a name and press Enter to add">
-          <TagInput
-            value={form.namesToAvoid}
-            onChange={(namesToAvoid) => onFormChange({ namesToAvoid })}
-            placeholder="Add name to avoid..."
-          />
-        </Field>
-      </Section>
+          <Section title="Style">
+            <Field label="Name style">
+              <ChipGroup
+                options={STYLE_OPTIONS}
+                value={form.styles}
+                onChange={(styles) => onFormChange({ styles })}
+              />
+            </Field>
+            <Field label="Name length">
+              <ToggleGroup
+                options={LENGTH_OPTIONS}
+                value={form.length}
+                onChange={(length) => onFormChange({ length })}
+              />
+            </Field>
+            <Field label="Must start with" hint="Optional — one letter">
+              <Input
+                value={form.startingLetter}
+                onChange={(e) =>
+                  onFormChange({
+                    startingLetter: e.target.value.replace(/[^a-zA-Z]/g, "").slice(0, 1).toUpperCase(),
+                  })
+                }
+                placeholder="e.g. A"
+                maxLength={1}
+                className="max-w-20"
+              />
+            </Field>
+          </Section>
 
-      {/* Shortlist */}
-      {likedNames.length > 0 && (
-        <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-2">
-          <p className="text-sm font-medium">Your Shortlist</p>
-          <div className="flex flex-wrap gap-2">
-            {likedNames.map((name) => (
-              <span
-                key={name}
-                className="inline-flex items-center gap-1 rounded-full bg-primary px-3 py-1 text-sm font-medium text-primary-foreground"
-              >
-                {name}
-                <button
-                  type="button"
-                  onClick={() => onRemoveLiked(name)}
-                  className="hover:opacity-70 transition-opacity"
-                >
-                  <X className="size-3" />
-                </button>
-              </span>
-            ))}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            These names will influence the next generation.
-          </p>
-        </div>
+          <Section title="Names to avoid">
+            <Field label="Already ruled out" hint="Press Enter to add — these never appear">
+              <TagInput
+                value={form.namesToAvoid}
+                onChange={(namesToAvoid) => onFormChange({ namesToAvoid })}
+                placeholder="Add name to avoid…"
+              />
+            </Field>
+          </Section>
+        </>
       )}
 
       <div className="flex justify-center pt-2">
-        <Button type="submit" size="lg" disabled={loading} className="min-w-40">
+        <Button type="submit" size="lg" disabled={loading} className="min-w-40 shadow-lg shadow-primary/30">
           {loading ? (
             <>
               <Loader2 className="size-4 animate-spin" />
-              Generating…
+              Finding names…
             </>
           ) : (
-            "Generate Name"
+            submitLabel
           )}
         </Button>
       </div>

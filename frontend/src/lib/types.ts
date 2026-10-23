@@ -51,6 +51,22 @@ export type StreamEvent =
   | { type: "result"; data: { candidates: NameCandidate[] } }
   | { type: "error"; message: string };
 
+export interface TasteResponse {
+  summary: string | null;
+  liked_count: number;
+  rejected_count: number;
+}
+
+export interface ChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export type RefineEvent =
+  | { type: "progress"; message: string; detail: string }
+  | { type: "result"; data: { reply: string; candidates: NameCandidate[] } }
+  | { type: "error"; message: string };
+
 export interface FormState {
   gender: string;
   name1: string;
