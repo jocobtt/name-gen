@@ -26,6 +26,9 @@ from constraints import count_syllables
 _KNN_K = 7
 _KNN_TEMP = 0.25          # neighbour weight = exp((sim-1)/temp): distant names count little
 _KNN_PRIOR = 0.3          # pseudo-weight of a neutral (0.5) vote
+# Bump when the scoring changes, so logged impressions can be compared across versions.
+RANKER_VERSION = "nb-knn-spelling-v1"
+
 _NB_PRIOR = 4.0           # pseudo-examples pulling each feature toward the average name
 # Rejections are deliberately discounted: at full strength they made ranking *worse* on the
 # offline benchmark (AUC 0.70 vs 0.79 ignoring them), because a few rejected names share features
@@ -50,7 +53,58 @@ _FEATURES: dict[str, tuple[int, float]] = {
     "now": (6, 0.6),
     "origin": (11, 0.5),
 }
+
+# Pre-1970 history (SSA counts; the main dataset starts in 1970). "Vintage" tastes are mostly about
+# names that were common a century ago (Harold, Silas, Otis), which the 1970-2021 usage curve can't see.
+_HISTORY_FEATURES: dict[str, tuple[int, float]] = {
+    "early": (6, 0.6),            # how common the name was 1900-1939
+    "mid": (6, 0.6),              # ...and 1940-1969
+}
+_FEATURES.update(_HISTORY_FEATURES)
+
+# Spelling-structure features: tastes like "double letters" or "sharp, uncommon letters" are not
+# visible through first/last letter, endings or semantic embeddings. Each is a generic property of
+# the spelling; the per-letter flags let the model pick up "has a K" style preferences.
+_LETTERS = "abcdefghijklmnopqrstuvwxyz"
+_RARE_LETTERS = set("jkqxz")      # the five least frequent letters in English
+_SPELLING_FEATURES: dict[str, tuple[int, float]] = {
+    "double": (2, 0.8),           # contains a doubled letter (Ellie, Emma, Bennett)
+    "vowel_ratio": (4, 0.5),      # share of letters that are vowels
+    "first_class": (2, 0.3),      # starts with a vowel or a consonant
+    "last_class": (2, 0.3),
+    "cv_start": (4, 0.4),         # consonant/vowel shape of the first two letters
+    "cv_end": (4, 0.4),           # ...and of the last two
+    "rare_letters": (3, 0.6),     # how many of j k q x z it contains (0, 1, 2+)
+    **{f"has_{c}": (2, 0.15) for c in _LETTERS},
+}
+_FEATURES.update(_SPELLING_FEATURES)
+# Strength chosen on the dev rule personas with a regression check on the usage-based personas
+# (api/eval/SPELLING.md, SPELLING_PRIOR.md): strong gains on spelling-pattern tastes, at a small cost
+# elsewhere that the larger prior (requiring more consistent likes) roughly halves.
+_SPELLING_SCALE = 2.0             # multiplies every spelling feature's weight (0 switches them off)
+_SPELLING_PRIOR = 16.0            # like-side prior for spelling features (larger = needs more consistent likes)
+_DISABLED_FEATURES: set[str] = set()   # features to skip entirely (used by the evaluation ablations)
 _PROFILE_FEATURES = [f for f in _FEATURES if f != "origin"]   # computable without a classifier
+
+
+def _cv(ch: str) -> str:
+    return "V" if ch in "aeiouy" else "C"
+
+
+def spelling_profile(name: str) -> dict[str, str]:
+    low = name.strip().lower()
+    vowels = sum(1 for c in low if c in "aeiouy") / max(len(low), 1)
+    rare = sum(1 for c in low if c in _RARE_LETTERS)
+    return {
+        "double": "yes" if any(a == b for a, b in zip(low, low[1:])) else "no",
+        "vowel_ratio": "low" if vowels < 0.3 else "mid" if vowels < 0.4 else "high" if vowels < 0.5 else "vhigh",
+        "first_class": _cv(low[0]),
+        "last_class": _cv(low[-1]),
+        "cv_start": "".join(_cv(c) for c in low[:2]),
+        "cv_end": "".join(_cv(c) for c in low[-2:]),
+        "rare_letters": str(min(rare, 2)),
+        **{f"has_{c}": "1" if c in low else "0" for c in _LETTERS},
+    }
 
 
 def usage_arc(stats: Optional[dict]) -> str:
@@ -81,19 +135,20 @@ def name_profile(name: str, stats: Optional[dict]) -> dict[str, str]:
     """
     n = name.strip()
     peak = (stats or {}).get("peak_year")
-    now = (stats or {}).get("c20")
+
+    def band(x: Optional[float]) -> str:
+        return ("none" if x is None else "n0" if x < 50 else "n1" if x < 300 else "n2" if x < 1200
+                else "n3" if x < 4000 else "n4")
 
     if not peak:
         era = "none"
     else:
         era = ("70s-80s" if peak < 1990 else "90s" if peak < 2000 else
                "2000s" if peak < 2010 else "2010s+")
-    if now is None:
-        now_band = "none"
-    else:
-        now_band = ("n0" if now < 50 else "n1" if now < 300 else "n2" if now < 1200
-                    else "n3" if now < 4000 else "n4")
+
     return {
+        "early": band((stats or {}).get("c_early")),
+        "mid": band((stats or {}).get("c_mid")),
         "syllables": str(min(count_syllables(n), 4)),
         "length": str(min(max(len(n), 3), 8)),
         "first_letter": n[0].lower(),
@@ -101,7 +156,8 @@ def name_profile(name: str, stats: Optional[dict]) -> dict[str, str]:
         "ending": n[-2:].lower(),
         "era": era,
         "arc": usage_arc(stats),
-        "now": now_band,
+        "now": band((stats or {}).get("c20")),
+        **spelling_profile(n),
     }
 
 
@@ -180,11 +236,16 @@ class PreferenceModel:
         n_like, n_rej = len(self.liked), len(self.rejected)
         log_odds = 0.0
         for f, v in feats.items():
+            if f in _DISABLED_FEATURES:
+                continue
             k, weight = _FEATURES[f]
+            if f in _SPELLING_FEATURES:
+                weight *= _SPELLING_SCALE
             base = (self._background or {}).get(f, {}).get(v)
             if base is None:
                 base = 1.0 / k if self._background is None or f == "origin" else 0.2 / k
-            p_like = (self._counts["like"][f][v] + _NB_PRIOR * base) / (n_like + _NB_PRIOR)
+            prior = _SPELLING_PRIOR if f in _SPELLING_FEATURES else _NB_PRIOR
+            p_like = (self._counts["like"][f][v] + prior * base) / (n_like + prior)
             p_rej = (self._counts["reject"][f][v] + _NB_REJECT_PRIOR * base) / (n_rej + _NB_REJECT_PRIOR)
             # Evidence for the likes minus (discounted) evidence from the rejects, each relative
             # to the average name. Clipped so one rare coincidence (a shared 2-letter ending)

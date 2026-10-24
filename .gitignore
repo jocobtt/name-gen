@@ -2,7 +2,8 @@
 *.tfstate.backup
 */.terraform
 /baby_name_gen 
-*/pycache
+__pycache__/
+*.pyc
 *.csv
 !api/src/train/name_origins.csv
 *.env

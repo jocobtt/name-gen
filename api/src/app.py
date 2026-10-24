@@ -24,6 +24,7 @@ from agents import (
     NameCandidate,
     ScoreBreakdown,
 )
+from preferences import RANKER_VERSION
 from vector_search import VectorSearchService, get_vector_search_service
 from name_dataset import NameDataset, get_name_dataset
 from db import (
@@ -31,6 +32,7 @@ from db import (
     engine as db_engine,
     NamePoolEntry,
     create_tables,
+    log_impressions,
     get_db,
     get_or_create_session,
     get_liked_names,
@@ -352,6 +354,7 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
             refill_triggered = True
 
     if len(pool_results) >= count:
+        log_impressions(db, data.session_id, pool_results, "pool", RANKER_VERSION)
         return NextNamesResponse(
             results=pool_results,
             source="pool",
@@ -366,8 +369,10 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
     quick_candidates = [_candidate_from_scored(c) for c in quick]
 
     source = "pool+quick" if pool_results else "quick"
+    shown_now = (pool_results + quick_candidates)[:count]
+    log_impressions(db, data.session_id, shown_now, source, RANKER_VERSION)
     return NextNamesResponse(
-        results=(pool_results + quick_candidates)[:count],
+        results=shown_now,
         source=source,
         pool_remaining=remaining,
         refill_triggered=refill_triggered,
@@ -468,6 +473,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
                     save_pool_entries(
                         pool_db, data.session_id, output.candidates, generation_run=0, shown=True
                     )
+                    log_impressions(pool_db, data.session_id, output.candidates, "generate", RANKER_VERSION)
                 # Immediately start a background second generation to pre-fill the pool
                 prefs = get_session_preferences(db, data.session_id)
                 if prefs:
@@ -528,6 +534,7 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
                     save_pool_entries(
                         pool_db, data.session_id, result.candidates, generation_run=0, shown=True
                     )
+                    log_impressions(pool_db, data.session_id, result.candidates, "refine", RANKER_VERSION)
             await queue.put({"type": "result", "data": result.model_dump()})
         except Exception as e:
             from openai import APIConnectionError, APITimeoutError

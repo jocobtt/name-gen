@@ -1,0 +1,162 @@
+"""Closed-loop session simulation: does the app get better as the user reacts to what it shows?
+
+The other benchmarks score one ranking from a fixed set of likes. Here a simulated parent starts
+with two liked names, sees 5 suggestions per round, likes or rejects them, and the model is
+rebuilt from everything so far. Tastes are the rule personas from rule_benchmark.py, so every
+suggestion is definitively a fit or not.
+
+Methods (same simulated parent and the same random draws for each):
+  learning     - model rebuilt after every round (what the app does)
+  static       - model frozen on the two seed likes; keeps walking down its ranking
+  popularity   - most common names first
+  random       - uniformly random
+
+User conditions:
+  consistent   - likes every fitting name shown, rejects every non-fitting one
+  realistic    - likes a fitting name 70% of the time, also likes a non-fitting one 10% of the time
+                 (misclicks, a taste that is fuzzier than the rule), rejects a non-fitting name 40%
+                 of the time and otherwise ignores it
+
+Usage (from api/):  uv run python eval/session_sim.py [--trials 15]
+"""
+
+from __future__ import annotations
+
+import argparse
+import random
+import statistics
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / "src"))
+
+import rule_benchmark as RB  # noqa: E402
+import run_eval as R  # noqa: E402
+
+ROUNDS = 6
+PER_ROUND = 5
+SEED_LIKES = 2
+
+CONDITIONS = {
+    "consistent": dict(like_fit=1.0, like_nonfit=0.0, reject_nonfit=1.0),
+    "realistic": dict(like_fit=0.7, like_nonfit=0.1, reject_nonfit=0.4),
+}
+METHODS = ("learning", "static", "popularity", "random")
+
+
+def react(shown: list[str], members: set[str], cond: dict, rng: random.Random) -> tuple[list[str], list[str]]:
+    likes, rejects = [], []
+    for n in shown:
+        fits = n in members
+        if rng.random() < (cond["like_fit"] if fits else cond["like_nonfit"]):
+            likes.append(n)
+        elif not fits and rng.random() < cond["reject_nonfit"]:
+            rejects.append(n)
+    return likes, rejects
+
+
+def simulate(world: R.World, p: dict, method: str, cond: dict, trial_seed: str) -> dict:
+    """One session. Returns per-round precision of what was shown and the fitting names found."""
+    sex, members = p["sex"], set(p["members"])
+    rows = world.rows[sex]
+    rng = random.Random(f"user|{trial_seed}")          # same user behaviour draws for every method
+    pick = random.Random(f"seed|{trial_seed}")
+    seed_likes = pick.sample(p["members"], SEED_LIKES)
+    likes, rejects, seen = list(seed_likes), [], set(seed_likes)
+
+    def ranking(cands: list[str], liked: list[str], rejected: list[str]) -> list[str]:
+        tie = random.Random(f"tie|{trial_seed}")
+        if method in ("learning", "static"):
+            return R.rank_by(RB.score(world, sex, liked, rejected, cands), tie)
+        if method == "popularity":
+            return R.rank_by({n: rows[n]["total_count"] for n in cands}, tie)
+        return R.rank_by({n: tie.random() for n in cands}, tie)
+
+    static_order = ranking([n for n in world.universe[sex] if n not in seen], seed_likes, []) if method == "static" else None
+    precision, found = [], 0
+    for r in range(ROUNDS):
+        cands = [n for n in world.universe[sex] if n not in seen]
+        order = [n for n in static_order if n not in seen] if static_order is not None else ranking(cands, likes, rejects)
+        shown = order[:PER_ROUND]
+        seen.update(shown)
+        precision.append(sum(n in members for n in shown) / len(shown))
+        new_likes, new_rejects = react(shown, members, cond, rng)
+        found += sum(n in members for n in shown)
+        likes += new_likes
+        rejects += new_rejects
+    return {"precision": precision, "found": found}
+
+
+def run(world: R.World, personas: dict, trials: int) -> dict:
+    res = {c: {m: [] for m in METHODS} for c in CONDITIONS}
+    by_persona: dict = {}
+    t0 = time.time()
+    for label, p in personas.items():
+        if len(p["members"]) < 40:
+            continue
+        for t in range(trials):
+            seed = f"{label}|{t}"
+            for cname, cond in CONDITIONS.items():
+                for m in METHODS:
+                    out = simulate(world, p, m, cond, seed)
+                    res[cname][m].append(out)
+                    if m == "learning":
+                        by_persona.setdefault((label, cname), []).append(out)
+        print(f"[sim] {label} ({time.time() - t0:.0f}s)", flush=True)
+    return {"res": res, "by_persona": by_persona}
+
+
+def mean_se(xs: list[float]) -> tuple[float, float]:
+    return statistics.fmean(xs), (statistics.stdev(xs) / len(xs) ** 0.5 if len(xs) > 1 else 0.0)
+
+
+def render(personas: dict, out: dict, trials: int) -> str:
+    L = ["# Session simulation\n",
+         f"Generated by `api/eval/session_sim.py` ({time.strftime('%Y-%m-%d')}). A simulated parent starts with {SEED_LIKES} liked names "
+         f"and sees {PER_ROUND} suggestions per round for {ROUNDS} rounds; the model is rebuilt from their reactions after each round. "
+         f"{len(out['by_persona']) // len(CONDITIONS)} rule personas × {trials} sessions; ± is the standard error and all methods share the same "
+         "simulated parent, so differences are paired.\n",
+         "*Shown precision* = share of suggested names that fit the taste. *Fitting names found* = over all 6 rounds (30 suggestions).\n"]
+    for cname, cond in CONDITIONS.items():
+        L.append(f"## {cname} user\n")
+        L.append(f"Likes a fitting name {cond['like_fit']:.0%}, likes a non-fitting name {cond['like_nonfit']:.0%}, rejects a non-fitting name {cond['reject_nonfit']:.0%} of the time.\n")
+        L.append("| Method | Precision, round 1 | Precision, round 6 | Fitting names found (of 30) |")
+        L.append("|---|---|---|---|")
+        for m, rs in out["res"][cname].items():
+            r1, r6, fd = (mean_se(x) for x in ([r["precision"][0] for r in rs], [r["precision"][-1] for r in rs], [r["found"] for r in rs]))
+            L.append(f"| {m} | {r1[0]:.2f} ± {r1[1]:.2f} | {r6[0]:.2f} ± {r6[1]:.2f} | {fd[0]:.1f} ± {fd[1]:.1f} |")
+        base = out["res"][cname]
+        d = mean_se([a["found"] - b["found"] for a, b in zip(base["learning"], base["static"])])
+        L.append(f"\nLearning − static, fitting names found: {d[0]:+.2f} ± {d[1]:.2f}\n")
+        L.append("Precision by round, learning model: " + ", ".join(
+            f"{mean_se([r['precision'][i] for r in base['learning']])[0]:.2f}" for i in range(ROUNDS)) + "\n")
+    L.append("## Per persona, learning model, fitting names found (of 30)\n")
+    L.append("| Persona | " + " | ".join(CONDITIONS) + " |")
+    L.append("|---|" + "---|" * len(CONDITIONS))
+    for label in personas:
+        if (label, "consistent") in out["by_persona"]:
+            L.append(f"| {label} | " + " | ".join(f"{mean_se([r['found'] for r in out['by_persona'][(label, c)]])[0]:.1f}" for c in CONDITIONS) + " |")
+    L.append("\n## Caveats\n")
+    L.append("- Suggestions come straight from the taste model's ranking; production also mixes in wildcards and LLM-chosen names, which this ignores.")
+    L.append("- Personas with fewer than 40 members are skipped (too few to keep finding new ones over 6 rounds).")
+    L.append("- The simulated parent's taste never changes and the 'realistic' noise is a guess, not measured behaviour.")
+    return "\n".join(L) + "\n"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--trials", type=int, default=15)
+    ap.add_argument("--out", default=str(HERE / "SESSIONS.md"))
+    args = ap.parse_args()
+    world = R.World("all")
+    personas = RB.build_personas(world)
+    out = run(world, personas, args.trials)
+    Path(args.out).write_text(render(personas, out, args.trials))
+    print(f"[sim] wrote {args.out}")
+
+
+if __name__ == "__main__":
+    main()

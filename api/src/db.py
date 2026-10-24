@@ -87,6 +87,30 @@ class NamePoolEntry(SQLModel, table=True):
     )
 
 
+class NameImpression(SQLModel, table=True):
+    """One name shown to one user, with the context needed to evaluate the ranker offline.
+
+    Outcomes are not stored here: a like or reject is joined in from liked_names / rejected_names
+    (matching session and name), so un-liking in the UI is reflected without any extra bookkeeping.
+    """
+    __tablename__ = "name_impressions"
+
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: str = Field(foreign_key="user_sessions.id", index=True)
+    batch_id: str = Field(index=True)       # one id per response, so rank is comparable within a batch
+    name: str = Field(max_length=100)
+    rank: int                               # 0 = first card shown in the batch
+    score: float
+    score_breakdown_json: str
+    source: str = Field(max_length=20)      # generate | refine | pool | quick
+    ranker_version: str = Field(max_length=50)
+    n_likes: int                            # taste signal available when this name was shown
+    n_rejects: int
+    shown_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -303,3 +327,52 @@ def clear_unshown_entries(db: Session, session_id: str) -> None:
         db.delete(row)
     if rows:
         db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Impression log
+# ---------------------------------------------------------------------------
+
+def log_impressions(
+    db: Session, session_id: str, candidates: list, source: str, ranker_version: str
+) -> str:
+    """Record that `candidates` (in display order) were shown. Returns the batch id."""
+    batch_id = str(uuid.uuid4())
+    try:
+        n_likes = len(get_liked_names(db, session_id))
+        n_rejects = len(get_rejected_names(db, session_id))
+        for rank, c in enumerate(candidates):
+            db.add(NameImpression(
+                session_id=session_id,
+                batch_id=batch_id,
+                name=c.name,
+                rank=rank,
+                score=c.score,
+                score_breakdown_json=json.dumps(c.score_breakdown.model_dump() if c.score_breakdown else {}),
+                source=source,
+                ranker_version=ranker_version,
+                n_likes=n_likes,
+                n_rejects=n_rejects,
+            ))
+        if candidates:
+            db.commit()
+    except Exception as exc:   # logging must never break serving names (e.g. an unknown session id)
+        db.rollback()
+        print(f"[impressions] not logged: {exc}", flush=True)
+    return batch_id
+
+
+def impression_outcomes(db: Session) -> list[dict]:
+    """Every impression with its outcome: 'liked', 'rejected' or 'ignored'."""
+    liked = {(r.session_id, r.name) for r in db.exec(select(LikedName)).all()}
+    rejected = {(r.session_id, r.name) for r in db.exec(select(RejectedName)).all()}
+    out = []
+    for i in db.exec(select(NameImpression).order_by(NameImpression.id)).all():
+        key = (i.session_id, i.name)
+        out.append({
+            "session_id": i.session_id, "batch_id": i.batch_id, "name": i.name, "rank": i.rank,
+            "score": i.score, "source": i.source, "ranker_version": i.ranker_version,
+            "n_likes": i.n_likes, "n_rejects": i.n_rejects,
+            "outcome": "liked" if key in liked else "rejected" if key in rejected else "ignored",
+        })
+    return out

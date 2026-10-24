@@ -8,9 +8,15 @@ dataset once on first use and caches a grouped DataFrame in memory (~few MB).
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Optional
 
 import pandas as pd
+
+# Per-name usage before 1970 (SSA national counts); built by scripts/build_pre1970.py
+PRE1970_PATH = Path(os.getenv("PRE1970_PATH", Path(__file__).parent / "data" / "pre1970.csv"))
+PRE1970_COLUMNS = ["pre_total", "pre_peak_year", "pre_peak_count", "c_early", "c_mid"]
 
 
 class NameDataset:
@@ -40,7 +46,21 @@ class NameDataset:
             .rename(columns={"Count": "count"})
         )
         del raw
-        self._stats = self._build_stats(yearly)
+        self._stats = self._add_pre1970(self._build_stats(yearly))
+
+    @staticmethod
+    def _add_pre1970(stats: pd.DataFrame) -> pd.DataFrame:
+        """Join pre-1970 history (the HF data starts in 1970). Names it has no record of get zeros."""
+        if PRE1970_PATH.exists():
+            pre = pd.read_csv(PRE1970_PATH).set_index(["Names", "Sex"])
+            stats = stats.join(pre[PRE1970_COLUMNS])
+        else:
+            for col in PRE1970_COLUMNS:
+                stats[col] = 0.0
+        stats[["pre_total", "pre_peak_count", "c_early", "c_mid"]] = (
+            stats[["pre_total", "pre_peak_count", "c_early", "c_mid"]].fillna(0.0))
+        stats["pre_peak_year"] = stats["pre_peak_year"].fillna(0).astype(int)
+        return stats
 
     @staticmethod
     def _build_stats(yearly: pd.DataFrame) -> pd.DataFrame:
@@ -168,6 +188,10 @@ class NameDataset:
             "c70": float(row["c70"]),
             "c90": float(row["c90"]),
             "c20": float(row["c20"]),
+            "pre_total": int(row["pre_total"]),
+            "pre_peak_year": int(row["pre_peak_year"]),
+            "c_early": float(row["c_early"]),
+            "c_mid": float(row["c_mid"]),
         }
         self._trend_cache[cache_key] = result
         return result
