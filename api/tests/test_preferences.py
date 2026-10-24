@@ -1,6 +1,6 @@
 import numpy as np
 
-from preferences import PreferenceModel, name_profile, usage_arc
+from preferences import PreferenceModel, name_profile, spelling_profile, usage_arc
 
 # Toy embedding: names starting with a vowel cluster together, consonants elsewhere
 def _embed(name):
@@ -108,3 +108,52 @@ def test_single_rare_ending_cannot_dominate():
     m = PreferenceModel(["Eleanor"], [], embed=lambda n: [1.0, 1.0], origin=lambda n: "latin", stats=stats.get)
     m.set_background([name_profile(n, r) for n, r in stats.items()])
     assert m.quick_score("Amor") < 0.8
+
+
+def test_spelling_profile_describes_structure():
+    p = spelling_profile("Ellie")
+    assert p["double"] == "yes" and p["first_class"] == "V" and p["last_class"] == "V"
+    assert p["has_l"] == "1" and p["has_z"] == "0" and p["rare_letters"] == "0"
+    q = spelling_profile("Zack")
+    assert q["double"] == "no" and q["rare_letters"] == "2" and q["cv_start"] == "CV"   # z, k are uncommon letters
+    assert q["first_class"] == "C" and q["has_z"] == "1"
+
+
+def _spelling_model(liked):
+    names = ["Ellie", "Emma", "Bella", "Hannah", "Jenny", "Jacob", "Luke", "Noah", "Ava", "Zoe", "Max", "Kai",
+             "Olivia", "Mason", "Grace", "Tess", "Leo", "Nina"]
+    m = PreferenceModel(liked, [], embed=lambda n: [1.0, 1.0], origin=lambda n: "latin")
+    m.set_background([name_profile(n, None) for n in names])
+    return m
+
+
+def test_double_letter_taste_is_learned_from_likes_alone():
+    # Embeddings are flat and no usage stats exist: only spelling features can carry this signal
+    m = _spelling_model(["Ellie", "Emma", "Bella", "Hannah"])
+    assert m.quick_score("Jenny") > m.quick_score("Jacob") + 0.05
+
+
+def test_uncommon_letter_taste_generalises_across_letters():
+    # Likes contain a Z, a K and an X; an unseen name with a Z should still beat one with none
+    m = _spelling_model(["Zoe", "Kai", "Max"])
+    assert m.quick_score("Zack") > m.quick_score("Olivia")
+
+
+def test_history_bands_separate_vintage_from_modern_names():
+    harold = {"c_early": 8000.0, "c_mid": 6000.0, "c20": 190.0, "c70": 1100.0, "c90": 500.0, "first_year": 1970, "peak_year": 1971}
+    saylor = {"c_early": 0.0, "c_mid": 0.0, "c20": 45.0, "c70": 0.0, "c90": 0.0, "first_year": 2005, "peak_year": 2019}
+    assert name_profile("Harold", harold)["early"] == "n4"
+    assert name_profile("Saylor", saylor)["early"] == "n0"
+    assert name_profile("Unknown", None)["early"] == "none"   # no stats: no claim about history
+
+
+def test_vintage_taste_is_learned_from_history():
+    vintage = {n: {"c_early": 3000.0, "c_mid": 2500.0, "c20": 200.0, "c70": 1000.0, "c90": 400.0, "first_year": 1970, "peak_year": 1975}
+               for n in ("Harold", "Walter", "Clarence", "Elmer")}
+    modern = {n: {"c_early": 0.0, "c_mid": 0.0, "c20": 3000.0, "c70": 0.0, "c90": 0.0, "first_year": 2005, "peak_year": 2015}
+              for n in ("Jaxon", "Kaiden", "Zayne", "Brantley")}
+    stats = {**vintage, **modern}
+    m = PreferenceModel(["Harold", "Walter"], [], embed=lambda n: [0.5, 0.5], origin=lambda n: "latin",
+                        stats=lambda n: stats.get(n))
+    m.set_background([name_profile(n, s) for n, s in stats.items()])
+    assert m._naive_bayes("Clarence", with_origin=False) > m._naive_bayes("Zayne", with_origin=False)
