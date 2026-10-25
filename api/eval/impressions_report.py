@@ -50,6 +50,7 @@ def main() -> None:
     lines = table("By rank within batch (0 = first card)", rows, lambda r: r["rank"])
     lines += table("By source", rows, lambda r: r["source"])
     lines += table("By ranker version", rows, lambda r: r["ranker_version"])
+    lines += table("By full config (ranker + prompts + LLM + data + build; see run_configs)", rows, lambda r: r["config_id"] or "(none)")
     lines += table("By likes known when shown", rows, lambda r: min(r["n_likes"], 5))
     print("\n".join(lines))
 

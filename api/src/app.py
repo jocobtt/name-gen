@@ -2,7 +2,7 @@ from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv())  # must run before any module that reads env vars
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends
+from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -24,7 +24,8 @@ from agents import (
     NameCandidate,
     ScoreBreakdown,
 )
-from preferences import RANKER_VERSION
+from preferences import RANKER_VERSION  # noqa: F401  (re-exported for tests)
+from versioning import current_config
 from vector_search import VectorSearchService, get_vector_search_service
 from name_dataset import NameDataset, get_name_dataset
 from db import (
@@ -33,6 +34,8 @@ from db import (
     NamePoolEntry,
     create_tables,
     log_impressions,
+    record_event,
+    REJECT_REASONS,
     get_db,
     get_or_create_session,
     get_liked_names,
@@ -254,6 +257,11 @@ async def _quick_candidates(
     )
 
 
+def _log_shown(db: DbSession, session_id: str, candidates: list, source: str) -> None:
+    config_id, config = current_config()
+    log_impressions(db, session_id, candidates, source, RANKER_VERSION, config_id, config)
+
+
 @app.post("/quick_names", response_model=QuickNamesResponse)
 async def quick_names(data: QuickNamesRequest, db: DbSession = Depends(get_db)):
     """Fast name suggestions — no LLM, results in a few seconds.
@@ -354,7 +362,7 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
             refill_triggered = True
 
     if len(pool_results) >= count:
-        log_impressions(db, data.session_id, pool_results, "pool", RANKER_VERSION)
+        _log_shown(db, data.session_id, pool_results, "pool")
         return NextNamesResponse(
             results=pool_results,
             source="pool",
@@ -370,7 +378,7 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
 
     source = "pool+quick" if pool_results else "quick"
     shown_now = (pool_results + quick_candidates)[:count]
-    log_impressions(db, data.session_id, shown_now, source, RANKER_VERSION)
+    _log_shown(db, data.session_id, shown_now, source)
     return NextNamesResponse(
         results=shown_now,
         source=source,
@@ -473,7 +481,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
                     save_pool_entries(
                         pool_db, data.session_id, output.candidates, generation_run=0, shown=True
                     )
-                    log_impressions(pool_db, data.session_id, output.candidates, "generate", RANKER_VERSION)
+                    _log_shown(pool_db, data.session_id, output.candidates, "generate")
                 # Immediately start a background second generation to pre-fill the pool
                 prefs = get_session_preferences(db, data.session_id)
                 if prefs:
@@ -534,7 +542,7 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
                     save_pool_entries(
                         pool_db, data.session_id, result.candidates, generation_run=0, shown=True
                     )
-                    log_impressions(pool_db, data.session_id, result.candidates, "refine", RANKER_VERSION)
+                    _log_shown(pool_db, data.session_id, result.candidates, "refine")
             await queue.put({"type": "result", "data": result.model_dump()})
         except Exception as e:
             from openai import APIConnectionError, APITimeoutError
@@ -592,12 +600,14 @@ def list_liked_names(session_id: str, db: DbSession = Depends(get_db)):
 def like_name(session_id: str, name: str, db: DbSession = Depends(get_db)):
     get_or_create_session(db, session_id)
     add_liked_name(db, session_id, name)
+    record_event(db, session_id, "like", name)
     return {"ok": True}
 
 
 @app.delete("/sessions/{session_id}/liked-names/{name}")
 def unlike_name(session_id: str, name: str, db: DbSession = Depends(get_db)):
     remove_liked_name(db, session_id, name)
+    record_event(db, session_id, "unlike", name)
     return {"ok": True}
 
 
@@ -607,15 +617,33 @@ def list_rejected_names(session_id: str, db: DbSession = Depends(get_db)):
 
 
 @app.post("/sessions/{session_id}/rejected-names/{name}")
-def reject_name(session_id: str, name: str, db: DbSession = Depends(get_db)):
+def reject_name(session_id: str, name: str, reason: Optional[str] = None, db: DbSession = Depends(get_db)):
+    """Reject a name. `reason` is optional; one of db.REJECT_REASONS."""
+    if reason is not None and reason not in REJECT_REASONS:
+        raise HTTPException(status_code=422, detail=f"reason must be one of {', '.join(REJECT_REASONS)}")
     get_or_create_session(db, session_id)
+    already = name in get_rejected_names(db, session_id)
     add_rejected_name(db, session_id, name)
+    # The UI rejects on click and asks "why?" afterwards, so a reason for an existing rejection
+    # is recorded as its own event rather than as a second rejection.
+    record_event(db, session_id, "reject_reason" if already and reason else "reject", name, reason=reason)
     return {"ok": True}
 
 
 @app.delete("/sessions/{session_id}/rejected-names/{name}")
 def unreject_name(session_id: str, name: str, db: DbSession = Depends(get_db)):
     remove_rejected_name(db, session_id, name)
+    record_event(db, session_id, "unreject", name)
+    return {"ok": True}
+
+
+@app.post("/sessions/{session_id}/rating")
+def rate_session(session_id: str, score: int, db: DbSession = Depends(get_db)):
+    """Overall 'how good were these suggestions?' rating, 1 (poor) to 5 (great)."""
+    if not 1 <= score <= 5:
+        raise HTTPException(status_code=422, detail="score must be between 1 and 5")
+    get_or_create_session(db, session_id)
+    record_event(db, session_id, "rate", value=score)
     return {"ok": True}
 
 

@@ -27,7 +27,7 @@ _KNN_K = 7
 _KNN_TEMP = 0.25          # neighbour weight = exp((sim-1)/temp): distant names count little
 _KNN_PRIOR = 0.3          # pseudo-weight of a neutral (0.5) vote
 # Bump when the scoring changes, so logged impressions can be compared across versions.
-RANKER_VERSION = "nb-knn-spelling-v1"
+RANKER_VERSION = "nb-knn-spelling-history-v2"
 
 _NB_PRIOR = 4.0           # pseudo-examples pulling each feature toward the average name
 # Rejections are deliberately discounted: at full strength they made ranking *worse* on the
