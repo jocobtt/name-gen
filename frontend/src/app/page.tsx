@@ -18,6 +18,7 @@ import {
   SimilarName,
   StreamEvent,
   TasteResponse,
+  RejectReason,
 } from "@/lib/types";
 
 const DEFAULT_FORM: FormState = {
@@ -178,6 +179,21 @@ export default function Home() {
       method: isRejected ? "DELETE" : "POST",
     }).catch(() => {});
   }, [rejectedNames]);
+
+  const rejectReason = useCallback(async (name: string, reason: RejectReason) => {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) return;
+    await fetch(
+      `/api/sessions/${sessionId}/rejected-names/${encodeURIComponent(name)}?reason=${reason}`,
+      { method: "POST" }
+    ).catch(() => {});
+  }, []);
+
+  const rateRound = useCallback(async (score: number) => {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId) return;
+    await fetch(`/api/sessions/${sessionId}/rating?score=${score}`, { method: "POST" }).catch(() => {});
+  }, []);
 
   const generateName = useCallback(async () => {
     setLoading(true);
@@ -364,6 +380,8 @@ export default function Home() {
                 progressSteps={progressSteps}
                 onToggleLike={toggleLike}
                 onToggleReject={toggleReject}
+                onRejectReason={rejectReason}
+                onRate={rateRound}
                 onFindSimilar={findSimilar}
                 onGenerate={generateName}
               />
