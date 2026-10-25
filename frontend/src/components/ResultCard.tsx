@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { ChevronDown, Heart, Sparkles, ThumbsDown } from "lucide-react";
-import { NameCandidate } from "@/lib/types";
+import { NameCandidate, REJECT_REASONS, RejectReason } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -24,6 +24,7 @@ interface ResultCardProps {
   showFit: boolean;
   onToggleLike: (name: string) => void;
   onToggleReject: (name: string) => void;
+  onRejectReason: (name: string, reason: RejectReason) => void;
   onFindSimilar: (name: string) => void;
 }
 
@@ -36,9 +37,12 @@ export function ResultCard({
   showFit,
   onToggleLike,
   onToggleReject,
+  onRejectReason,
   onFindSimilar,
 }: ResultCardProps) {
   const [open, setOpen] = useState(false);
+  // Ask "why not?" only right after the user rejects, never for rejections restored on reload
+  const [askWhy, setAskWhy] = useState(false);
   const hasMeaning = candidate.meaning && candidate.meaning !== "–";
   const fit = Math.round(candidate.score * 100);
 
@@ -87,7 +91,10 @@ export function ResultCard({
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => onToggleReject(candidate.name)}
+            onClick={() => {
+              setAskWhy(!isRejected);
+              onToggleReject(candidate.name);
+            }}
             className={isRejected ? "text-foreground" : "text-muted-foreground"}
             aria-label={isRejected ? `Undo rejecting ${candidate.name}` : `Not for us: ${candidate.name}`}
             aria-pressed={isRejected}
@@ -96,6 +103,29 @@ export function ResultCard({
           </Button>
         </div>
       </div>
+
+      {isRejected && askWhy && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t px-4 py-2" role="group" aria-label="Why not?">
+          <span className="text-xs text-muted-foreground">Why not? (optional)</span>
+          {REJECT_REASONS.map((r) => (
+            <Button
+              key={r.id}
+              variant="outline"
+              size="sm"
+              className="h-6 px-2 text-xs"
+              onClick={() => {
+                onRejectReason(candidate.name, r.id);
+                setAskWhy(false);
+              }}
+            >
+              {r.label}
+            </Button>
+          ))}
+          <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAskWhy(false)}>
+            Skip
+          </Button>
+        </div>
+      )}
 
       <button
         type="button"

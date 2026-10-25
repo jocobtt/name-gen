@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Heart, Loader2, RefreshCw, ThumbsDown } from "lucide-react";
-import { NameCandidate, ProgressStep } from "@/lib/types";
+import { Heart, Loader2, RefreshCw, Star, ThumbsDown } from "lucide-react";
+import { NameCandidate, ProgressStep, RejectReason } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { ResultCard } from "@/components/ResultCard";
 import { ProgressSteps } from "@/components/ProgressSteps";
@@ -17,8 +17,38 @@ interface ResultsPanelProps {
   progressSteps: ProgressStep[];
   onToggleLike: (name: string) => void;
   onToggleReject: (name: string) => void;
+  onRejectReason: (name: string, reason: RejectReason) => void;
+  onRate: (score: number) => void;
   onFindSimilar: (name: string) => void;
   onGenerate: () => void;
+}
+
+function RatingPrompt({ onRate }: { onRate: (score: number) => void }) {
+  const [score, setScore] = useState<number | null>(null);
+  if (score !== null) {
+    return <p className="text-center text-xs text-muted-foreground">Thanks, that helps tune the suggestions.</p>;
+  }
+  return (
+    <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground">
+      <span>How good were these suggestions?</span>
+      <div className="flex" role="group" aria-label="Rate this round from 1 to 5">
+        {[1, 2, 3, 4, 5].map((n) => (
+          <Button
+            key={n}
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`${n} out of 5`}
+            onClick={() => {
+              setScore(n);
+              onRate(n);
+            }}
+          >
+            <Star className="size-4" />
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 function SkeletonCard() {
@@ -45,6 +75,8 @@ export function ResultsPanel({
   progressSteps,
   onToggleLike,
   onToggleReject,
+  onRejectReason,
+  onRate,
   onFindSimilar,
   onGenerate,
 }: ResultsPanelProps) {
@@ -116,9 +148,15 @@ export function ResultsPanel({
               showFit={showFit}
               onToggleLike={onToggleLike}
               onToggleReject={onToggleReject}
+              onRejectReason={onRejectReason}
               onFindSimilar={onFindSimilar}
             />
           ))}
+
+          {/* Keyed by the round's names, so each new round asks again */}
+          {!loading && current.length > 0 && (
+            <RatingPrompt key={current.map((c) => c.name).join("|")} onRate={onRate} />
+          )}
         </div>
       )}
 

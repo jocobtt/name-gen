@@ -82,3 +82,14 @@ export interface FormState {
   namesToAvoid: string[];
   rejectedNames: string[];
 }
+
+export const REJECT_REASONS = [
+  { id: "too_common", label: "Too common" },
+  { id: "too_unusual", label: "Too unusual" },
+  { id: "dislike_sound", label: "Don't like the sound" },
+  { id: "family_or_ex", label: "Family / ex" },
+  { id: "meaning", label: "Meaning" },
+  { id: "other", label: "Other" },
+] as const;
+
+export type RejectReason = (typeof REJECT_REASONS)[number]["id"];
