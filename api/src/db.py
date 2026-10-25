@@ -104,11 +104,42 @@ class NameImpression(SQLModel, table=True):
     score_breakdown_json: str
     source: str = Field(max_length=20)      # generate | refine | pool | quick
     ranker_version: str = Field(max_length=50)
+    config_id: str = Field(default="", max_length=20, index=True)   # -> run_configs: prompts, models, data, app build
     n_likes: int                            # taste signal available when this name was shown
     n_rejects: int
     shown_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc)
     )
+
+
+class RunConfig(SQLModel, table=True):
+    """What produced a batch of suggestions: ranker, prompt hash, LLM, embedding model, data, build."""
+    __tablename__ = "run_configs"
+
+    config_id: str = Field(primary_key=True, max_length=20)
+    config_json: str
+    first_seen: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
+class FeedbackEvent(SQLModel, table=True):
+    """Append-only record of everything the user did. Unlike liked_names / rejected_names, an undo
+    adds a row instead of erasing history, so 'liked then changed their mind' stays visible."""
+    __tablename__ = "feedback_events"
+
+    id: int | None = Field(default=None, primary_key=True)
+    session_id: str = Field(foreign_key="user_sessions.id", index=True)
+    action: str = Field(max_length=20, index=True)   # like | unlike | reject | reject_reason | unreject | rate
+    name: str | None = Field(default=None, max_length=100)
+    reason: str | None = Field(default=None, max_length=30)   # reject reason, from REJECT_REASONS
+    value: int | None = None                                  # rating 1-5 for action="rate"
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc)
+    )
+
+
+REJECT_REASONS = ("too_common", "too_unusual", "dislike_sound", "family_or_ex", "meaning", "other")
 
 
 # ---------------------------------------------------------------------------
@@ -333,12 +364,28 @@ def clear_unshown_entries(db: Session, session_id: str) -> None:
 # Impression log
 # ---------------------------------------------------------------------------
 
+def record_event(
+    db: Session, session_id: str, action: str, name: str | None = None,
+    reason: str | None = None, value: int | None = None,
+) -> None:
+    """Append a feedback event. Never raises: analytics must not break the user's click."""
+    try:
+        db.add(FeedbackEvent(session_id=session_id, action=action, name=name, reason=reason, value=value))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        print(f"[events] not recorded: {exc}", flush=True)
+
+
 def log_impressions(
-    db: Session, session_id: str, candidates: list, source: str, ranker_version: str
+    db: Session, session_id: str, candidates: list, source: str, ranker_version: str,
+    config_id: str = "", config: dict | None = None,
 ) -> str:
     """Record that `candidates` (in display order) were shown. Returns the batch id."""
     batch_id = str(uuid.uuid4())
     try:
+        if config_id and db.get(RunConfig, config_id) is None:
+            db.add(RunConfig(config_id=config_id, config_json=json.dumps(config or {}, sort_keys=True)))
         n_likes = len(get_liked_names(db, session_id))
         n_rejects = len(get_rejected_names(db, session_id))
         for rank, c in enumerate(candidates):
@@ -351,6 +398,7 @@ def log_impressions(
                 score_breakdown_json=json.dumps(c.score_breakdown.model_dump() if c.score_breakdown else {}),
                 source=source,
                 ranker_version=ranker_version,
+                config_id=config_id,
                 n_likes=n_likes,
                 n_rejects=n_rejects,
             ))
@@ -371,7 +419,7 @@ def impression_outcomes(db: Session) -> list[dict]:
         key = (i.session_id, i.name)
         out.append({
             "session_id": i.session_id, "batch_id": i.batch_id, "name": i.name, "rank": i.rank,
-            "score": i.score, "source": i.source, "ranker_version": i.ranker_version,
+            "score": i.score, "source": i.source, "ranker_version": i.ranker_version, "config_id": i.config_id,
             "n_likes": i.n_likes, "n_rejects": i.n_rejects,
             "outcome": "liked" if key in liked else "rejected" if key in rejected else "ignored",
         })
