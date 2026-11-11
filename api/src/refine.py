@@ -32,7 +32,6 @@ from agents import (
     build_constraints,
     load_preferences,
     precompute_candidates,
-    resolve_origin,
 )
 
 _MAX_PRESENTED = 5

@@ -1,5 +1,4 @@
 """precompute_candidates: every returned name must satisfy the constraints."""
-import pytest
 
 from agents import NameGenDeps, precompute_candidates, validate_candidates, RankedNamesOutput, NameCandidate
 from constraints import Constraints

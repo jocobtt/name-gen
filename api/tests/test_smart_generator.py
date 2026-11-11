@@ -1,6 +1,5 @@
 import json
-import pytest
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 
 def _fake_output():

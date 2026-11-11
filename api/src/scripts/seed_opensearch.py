@@ -10,9 +10,13 @@ Run via docker-compose:
 Re-running is idempotent — existing documents are overwritten by _id.
 """
 
+from typing import TYPE_CHECKING
 import argparse
 import sys
 import time
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 def parse_args() -> argparse.Namespace:
@@ -77,7 +81,6 @@ def create_index_if_missing(client, index: str) -> None:
 def load_and_deduplicate() -> "pd.DataFrame":
     print("Loading jbrazzy/baby_names from HuggingFace...")
     from datasets import load_dataset
-    import pandas as pd
 
     data = load_dataset("jbrazzy/baby_names", split="train").to_pandas()
     print(f"  Raw rows: {len(data):,}")
@@ -93,7 +96,6 @@ def load_and_deduplicate() -> "pd.DataFrame":
 
 def seed(client, index: str, df: "pd.DataFrame", batch_size: int) -> int:
     from sentence_transformers import SentenceTransformer
-    import numpy as np
 
     print("Loading sentence-transformers model (all-MiniLM-L6-v2)...")
     model = SentenceTransformer("all-MiniLM-L6-v2")

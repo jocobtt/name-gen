@@ -1,5 +1,4 @@
 """Refinement agent: scripted tool calls via FunctionModel (no real LLM)."""
-import pytest
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 

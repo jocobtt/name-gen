@@ -1,4 +1,3 @@
-import pytest
 
 
 async def test_similar_names_returns_results(client):

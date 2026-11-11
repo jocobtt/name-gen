@@ -25,7 +25,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "src"))
 
-import numpy as np  # noqa: E402
 
 import preferences  # noqa: E402
 import run_eval as R  # noqa: E402
