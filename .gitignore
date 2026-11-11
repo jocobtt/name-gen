@@ -12,4 +12,4 @@ __pycache__/
 *node_modules/
 */node_modules/
 
-ToDo.md
+!api/src/data/pre1970.csv
