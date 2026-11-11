@@ -100,7 +100,7 @@ class ConditionalCharGRU(nn.Module):
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    rows = list(csv.reader(DATA.open(encoding="utf-8")))
+    rows: list[tuple[str, str]] = [(r[0], r[1]) for r in csv.reader(DATA.open(encoding="utf-8")) if len(r) >= 2]
     print(f"Loaded {len(rows)} name-origin pairs from {DATA.name}")
 
     dataset = NameDataset(rows)

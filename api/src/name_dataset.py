@@ -33,6 +33,11 @@ class NameDataset:
         self._totals: Optional[dict[tuple, int]] = None  # (Name, SEX) -> lifetime count
         self._by_sex: dict[str, dict[str, dict]] = {}    # SEX -> name -> stats row
 
+    def _frame(self) -> pd.DataFrame:
+        self._ensure_loaded()
+        assert self._stats is not None
+        return self._stats
+
     def _ensure_loaded(self) -> None:
         if self._stats is not None:
             return
@@ -104,7 +109,7 @@ class NameDataset:
     def _ensure_totals(self) -> dict[tuple, int]:
         if self._totals is None:
             self._ensure_loaded()
-            self._totals = {k: int(v) for k, v in self._stats["total_count"].items()}
+            self._totals = {k: int(v) for k, v in self._frame()["total_count"].items()}
         return self._totals
 
     def sex_stats(self, sex: str) -> dict[str, dict]:
@@ -112,16 +117,15 @@ class NameDataset:
         sex_upper = sex.strip().upper()
         if sex_upper not in self._by_sex:
             self._ensure_loaded()
-            rows = self._stats.xs(sex_upper, level="Sex")
+            rows = self._frame().xs(sex_upper, level="Sex")
             self._by_sex[sex_upper] = rows.to_dict("index")
         return self._by_sex[sex_upper]
 
     def best_stats(self, name: str) -> Optional[dict]:
         """Stats row for whichever sex uses this name more (None if it never appears)."""
         key = name.strip().title()
-        rows = [self.sex_stats(s).get(key) for s in ("F", "M")]
-        rows = [r for r in rows if r]
-        return max(rows, key=lambda r: r["total_count"]) if rows else None
+        found = [r for r in (self.sex_stats(s).get(key) for s in ("F", "M")) if r]
+        return max(found, key=lambda r: r["total_count"]) if found else None
 
     def known_count(self, name: str, sex: str) -> int:
         """Lifetime usage count for name+sex (0 if the name never appears in the data)."""
@@ -162,7 +166,7 @@ class NameDataset:
             return self._trend_cache[cache_key]
 
         try:
-            row = self._stats.loc[(name_title, sex_upper)]
+            row = self._frame().loc[(name_title, sex_upper)]
         except KeyError:
             return {
                 "name": name_title,

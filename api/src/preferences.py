@@ -184,7 +184,7 @@ class PreferenceModel:
 
         self._liked_embs = [self._emb(n) for n in self.liked]
         self._rej_embs = [self._emb(n) for n in self.rejected]
-        self._counts = {
+        self._counts: dict[str, dict[str, Counter]] = {
             label: {f: Counter() for f in _FEATURES}
             for label in ("like", "reject")
         }

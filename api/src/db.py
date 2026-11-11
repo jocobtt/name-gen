@@ -5,7 +5,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-from sqlmodel import Field, Session, SQLModel, create_engine, select
+from sqlmodel import Field, Session, SQLModel, col, create_engine, select
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
@@ -169,7 +169,7 @@ def get_liked_names(db: Session, session_id: str) -> list[str]:
     rows = db.exec(
         select(LikedName)
         .where(LikedName.session_id == session_id)
-        .order_by(LikedName.added_at)
+        .order_by(col(LikedName.added_at))
     ).all()
     return [r.name for r in rows]
 
@@ -200,7 +200,7 @@ def get_rejected_names(db: Session, session_id: str) -> list[str]:
     rows = db.exec(
         select(RejectedName)
         .where(RejectedName.session_id == session_id)
-        .order_by(RejectedName.added_at)
+        .order_by(col(RejectedName.added_at))
     ).all()
     return [r.name for r in rows]
 
@@ -245,7 +245,7 @@ def get_session_preferences(db: Session, session_id: str) -> dict | None:
     row = db.get(SessionPreferences, session_id)
     if row is None:
         return None
-    return json.loads(row.preferences_json)
+    return dict(json.loads(row.preferences_json))
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +305,7 @@ def get_shown_entries(db: Session, session_id: str) -> list[NamePoolEntry]:
     return list(db.exec(
         select(NamePoolEntry)
         .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == True)  # noqa: E712
-        .order_by(NamePoolEntry.id.desc())
+        .order_by(col(NamePoolEntry.id).desc())
     ).all())
 
 
@@ -322,7 +322,7 @@ def pop_unshown_entries(db: Session, session_id: str, count: int) -> list[NamePo
     rows = db.exec(
         select(NamePoolEntry)
         .where(NamePoolEntry.session_id == session_id, NamePoolEntry.shown == False)  # noqa: E712
-        .order_by(NamePoolEntry.generation_run, NamePoolEntry.id)
+        .order_by(col(NamePoolEntry.generation_run), col(NamePoolEntry.id))
         .limit(count)
     ).all()
     for row in rows:
@@ -415,7 +415,7 @@ def impression_outcomes(db: Session) -> list[dict]:
     liked = {(r.session_id, r.name) for r in db.exec(select(LikedName)).all()}
     rejected = {(r.session_id, r.name) for r in db.exec(select(RejectedName)).all()}
     out = []
-    for i in db.exec(select(NameImpression).order_by(NameImpression.id)).all():
+    for i in db.exec(select(NameImpression).order_by(col(NameImpression.id))).all():
         key = (i.session_id, i.name)
         out.append({
             "session_id": i.session_id, "batch_id": i.batch_id, "name": i.name, "rank": i.rank,

@@ -43,10 +43,10 @@ if TYPE_CHECKING:
 
 
 _TRAIN_DIR = pathlib.Path(__file__).parent / "train"
-_markov_cache: dict[str, object] = {}
+_markov_cache: dict[str, Any] = {}
 
 
-def _load_markov(pkl: str) -> object:
+def _load_markov(pkl: str) -> Any:
     if pkl not in _markov_cache:
         with open(_TRAIN_DIR / pkl, "rb") as f:
             _markov_cache[pkl] = pickle.load(f)
@@ -418,7 +418,7 @@ async def get_name_popularity(
         total_count, recent_count (last 5 recorded years).
     """
     await ctx.deps.emit("Checking popularity", f"{name}")
-    return ctx.deps.dataset.get_trend(name, sex)
+    return dict(ctx.deps.dataset.get_trend(name, sex))
 
 
 @research_agent.tool
@@ -444,7 +444,7 @@ async def check_phonetic_clash(
     """
     await ctx.deps.emit("Checking phonetic clash", f"{name_a} vs {name_b}")
     from phonetics import check_clash
-    return check_clash(name_a, name_b)
+    return dict(check_clash(name_a, name_b))
 
 
 @research_agent.tool
@@ -465,7 +465,7 @@ async def classify_name_origin(ctx: RunContext[NameGenDeps], name: str) -> dict:
     """
     await ctx.deps.emit("Classifying origin", name)
     from model_source.origin_classifier import predict_origin
-    return predict_origin(name)
+    return dict(predict_origin(name))
 
 
 @research_agent.tool
@@ -549,7 +549,7 @@ async def score_name_tool(
     )
     if nearest_liked:
         result["nearest_liked"] = nearest_liked
-    return result
+    return dict(result)
 
 
 @research_agent.tool
@@ -578,7 +578,7 @@ async def generate_cultural_candidates(
     """
     await ctx.deps.emit("Generating cultural candidates", f"origin={origin}, n={n}")
     from model_source.char_model import generate_names
-    return generate_names(origin, n=min(max(n, 1), 10), temperature=temperature)
+    return list(generate_names(origin, n=min(max(n, 1), 10), temperature=temperature))
 
 
 # ---------------------------------------------------------------------------

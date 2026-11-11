@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Optional, Protocol, runtime_checkable
+from typing import Any, Optional, Protocol, runtime_checkable
 
 
 @dataclass
@@ -30,8 +30,8 @@ class OpenSearchSearchService:
     def __init__(self) -> None:
         self._url = os.environ.get("OPENSEARCH_URL", "http://opensearch:9200")
         self._index = os.environ.get("OPENSEARCH_INDEX", "baby_names")
-        self._model = None   # lazy-loaded on first search
-        self._client = None  # lazy-loaded on first search
+        self._model: Any = None   # lazy-loaded on first search
+        self._client: Any = None  # lazy-loaded on first search
 
     def _ensure_ready(self) -> None:
         if self._client is not None:
@@ -49,7 +49,7 @@ class OpenSearchSearchService:
 
     def get_embedding(self, text: str) -> list[float]:
         self._ensure_ready()
-        return self._model.encode(text).tolist()
+        return list(self._model.encode(text).tolist())
 
     def search(self, query: str, sex: Optional[str], top_k: int) -> list[SimilarName]:
         self._ensure_ready()
@@ -89,8 +89,8 @@ class PineconeSearchService:
         self._api_key = os.environ.get("PINECONE_API_KEY", "")
         self._index_name = os.environ.get("PINECONE_INDEX", "bb-name")
         self._namespace = os.environ.get("PINECONE_NAMESPACE", "baby_names")
-        self._index = None   # lazy-loaded
-        self._openai = None  # lazy-loaded
+        self._index: Any = None   # lazy-loaded
+        self._openai: Any = None  # lazy-loaded
 
     def _ensure_ready(self) -> None:
         if self._index is not None:
@@ -107,7 +107,7 @@ class PineconeSearchService:
             input=text,
             model="text-embedding-3-small",
         )
-        return resp.data[0].embedding
+        return list(resp.data[0].embedding)
 
     def get_embedding(self, text: str) -> list[float]:
         self._ensure_ready()
