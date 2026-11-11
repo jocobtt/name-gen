@@ -115,7 +115,7 @@ def seed(client, index: str, df: "pd.DataFrame", batch_size: int) -> int:
 
         embeddings = model.encode(names, show_progress_bar=False, convert_to_numpy=True)
 
-        actions = []
+        actions: list[dict] = []
         for row, emb in zip(batch.itertuples(index=False), embeddings):
             doc_id = f"{row.name}_{row.sex}"
             actions.append({"index": {"_index": index, "_id": doc_id}})

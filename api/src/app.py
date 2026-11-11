@@ -215,6 +215,7 @@ def health():
 async def similar_names(data: SimilarNamesRequest):
     top_k = max(1, min(data.top_k or 10, 50))
     sex_filter = data.sex.upper() if data.sex else None
+    assert _vector_search is not None
     results = _vector_search.search(data.query_name, sex_filter, top_k)
     return SimilarNamesResponse(
         results=[SimilarNameResult(name=r.name, sex=r.sex, score=r.score, count=r.count) for r in results],
@@ -245,7 +246,7 @@ async def _quick_candidates(
         db_session=db,
     )
     await load_preferences(deps)
-    return await precompute_candidates(
+    candidates: list[dict] = await precompute_candidates(
         deps,
         build_constraints(req, deps),
         cultural_background=req.background1 or req.background2,
@@ -255,6 +256,7 @@ async def _quick_candidates(
         n_candidates=count,
         sample_size=60,
     )
+    return candidates
 
 
 def _log_shown(db: DbSession, session_id: str, candidates: list, source: str) -> None:
@@ -661,6 +663,8 @@ def taste_summary(session_id: str, db: DbSession = Depends(get_db)):
     from preferences import summarize_taste
 
     liked = get_liked_names(db, session_id)
+
+    assert _name_dataset is not None
 
     def peak_year(name: str):
         trends = [_name_dataset.get_trend(name, sx) for sx in ("F", "M")]

@@ -223,7 +223,8 @@ async def present_names(ctx: RunContext[RefineState], names: list[str]) -> str:
     """
     st = ctx.deps
     constraints = build_constraints(st.base_request, st.deps)
-    accepted, rejected = [], []
+    accepted: list[str] = []
+    rejected: list[str] = []
     for name in names:
         key = name.lower()
         if key in st.found and not constraints.violations(name):
