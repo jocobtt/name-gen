@@ -2,7 +2,7 @@
 
 A web app that recommends baby names that **actually fit a family's constraints** and **learns their taste** as they react to suggestions.
 
-Most "AI name generators" ask an LLM for names and hope. This one inverts that: **code decides which names are valid and how they rank; the LLM only explains them.** That makes the output predictable, testable, and impossible to talk into breaking your rules.
+Most "AI name generators" ask an LLM for names and hope. This one inverts that: **code decides which names are valid and how they rank; the LLM only explains them.** That makes the output predictable and testable, and the rules are enforced in code, so a hijacked model can't put a name that breaks them on screen (see the chat-agent tests below).
 
 <!-- TODO: add a screenshot or a short screen recording of a full session here -->
 
@@ -117,6 +117,24 @@ It has a cost. On the 16 original list personas, which are mostly culture and us
 
 **Guarding against regressions.** [`smoke.py`](api/eval/smoke.py) runs in about 35 seconds and runs in CI: a 60-scenario guarantee audit that must show zero constraint violations, repeats and spelling-variant duplicates, plus floors on rule-persona AUC (0.78; measured 0.82), on the lead over popularity, and on learning beating the frozen model. I checked the gate fails when the ranker is replaced with random scores.
 
+**Against letting the LLM choose the names.** The design's central claim is that code, not the LLM, should pick names. [`baselines.py llm`](api/eval/baselines.py) tests it: 40 random parents × 3 rounds × 5 names, with `gemma4:latest` told every constraint in plain language (letter, syllable range, siblings, last name, avoid and rejected lists, names already shown, likes, style) and asked for JSON, with no validation or retries. Both arms are scored by the guarantee audit's independent checker. Full table in [`BASELINE_LLM.md`](api/eval/BASELINE_LLM.md).
+
+| | Pipeline | LLM only |
+|---|---|---|
+| Hard-constraint violations (letter, length, siblings, avoid list, last name) | 0 / 542 | 82 / 571 (14.4%) |
+| Not an established name (under 1,000 recorded uses) | 0 / 542 | 77 / 571 (13.5%) |
+| Exact repeats across rounds | 0 | 23 (4.0%) |
+| Sound-alike repeats across rounds | 0 | 31 (5.4%) |
+| **Clean rounds** (5 names, no problem of any kind) | 108 / 120 (90%) | 39 / 120 (32%) |
+
+The pipeline's 12 unclean rounds are all rounds with fewer than 5 names (parents whose constraints leave too few valid names); the LLM fills the round and breaks rules instead (mostly sibling and length rules). This measures constraint-following, not which names parents would like better, and it is one model, one prompt and one run. The LLM is not slow at this (p50 1.5 s to name five); the cost in production is the descriptive text, see [`LATENCY.md`](api/eval/LATENCY.md).
+
+**Against an off-the-shelf ranker.** [`baselines.py ranker`](api/eval/baselines.py) trains a logistic regression per trial on the same features and the same liked names (positives) against 400 random names (negatives), paired with the "likes only" cells above. The shipped model is ahead on AUC by +0.033, +0.024 and +0.014 for 2, 3 and 5 likes (paired standard error about 0.003), and the gap narrows as likes accumulate. Hit@10 differences (+0.03 to +0.05) are within noise. The comparison favors the shipped model somewhat: its priors were tuned on these personas' dev split while the logistic regression used one untuned setting (C = 0.3). Tables in [`BASELINE_RANKER.md`](api/eval/BASELINE_RANKER.md).
+
+**Attacking the chat agent.** [`test_refine_adversarial.py`](api/tests/test_refine_adversarial.py) assumes the model is fully compromised: a scripted attacker tries to present names no tool returned, bypass the avoid list with case and whitespace, "like" an avoided name to unlock it, present the last name, override the sibling rule on a user's say-so, and send hostile arguments; a 60-seed fuzz then runs random tool sequences and checks every card with an independent checker. No card ever broke a base constraint. The tests also found a gap: the guarantee covered cards but not the reply text, so the model could still *recommend* a name in prose. Replies that mention a real name (at least 1,000 recorded uses) that no tool returned and the parent never mentioned are now replaced with a templated reply. The limits: an invented name that is not in the dataset looks like any other proper noun and is not caught, and the attacker is scripted, not a live prompt-injected model.
+
+**How accurate are the origin labels?** [`origin_eval.py`](api/eval/origin_eval.py) tests 50 held-out names with uncontroversial origins (hand-labelled, small, deliberately easy; names in the training CSV are excluded): the shipped classifier gets 52% (95% interval 38 to 66%), `gemma4:latest` choosing from the same ten labels gets 98% (94 to 100%). That supports having the LLM supply the displayed origin. The classifier still feeds the taste model's `origin` feature and the "you tend to like X origins" summary, so those are weaker than the rest of the system; treat that as the next thing to fix. This checks the origin *label* only: the correctness of meanings and etymologies the LLM writes is still unmeasured. Details in [`ORIGIN.md`](api/eval/ORIGIN.md).
+
 **Real-user evaluation.** Every batch of names shown is logged with its rank, score, ranker version and how many likes and rejections the model had, and outcomes are joined from the like and reject tables. [`impressions_report.py`](api/eval/impressions_report.py) summarises like rates by rank, source and version. Each batch is also stamped with a fingerprint of everything that shaped it (ranker version, a hash of every prompt, the LLM, the embedding model, the history data, the git commit), and user actions go to an append-only event table so an undo doesn't erase what happened; rejections can carry an optional reason, and each round can be rated 1 to 5. This is the foundation for comparing ranker versions on real users; there is no real-user data yet, so no claim here rests on it.
 
 **Seeing further back: pre-1970 history.** The usage data starts in 1970, so a name like Harold, Otis or Silas (common a century ago, rare in 1970) looked the same as one that never existed, and "vintage" tastes were the weakest (vintage boys 0.68 AUC). I added per-name counts for 1880 to 1969 from the SSA national files (ssa.gov blocks scripted downloads, so from the `babynames` R package's copy; on the 1970 to 2017 overlap its counts match the main dataset exactly in 96% of name-year cells and differ by 1 in the rest) and two features: how common a name was in 1900 to 1939 and in 1940 to 1969. The weights were fixed in advance, not tuned. On the dev personas AUC rose 0.798 to 0.826 (+0.029 ± 0.002): vintage boys 0.68 to 0.77, vintage girls 0.84 to 0.89, classic boys 0.79 to 0.87. On the held-out test personas, which contain few vintage tastes, the change was +0.003 ± 0.001, and Irish girls got worse (−0.023). On the 13 rule personas, none of which involve history, AUC fell 0.0036 ± 0.0005. Tables in [`HISTORY.md`](api/eval/HISTORY.md).
@@ -135,9 +153,10 @@ It has a cost. On the 16 original list personas, which are mostly culture and us
 
 - Ranking is weak with only one or two likes, rejections barely influence ranking beyond hard exclusion, and the spelling-pattern features trade a small regression on usage-driven tastes for large gains on spelling-driven ones (see Evaluation).
 - Elegant, nature-inspired, and international styles are described by the LLM but not scored.
-- Origin labels from the classifier are unreliable, so the LLM supplies the displayed origin; LLM etymologies can still be wrong and are worth verifying.
+- The origin classifier is right about half the time on held-out names (52%), so the LLM supplies the displayed origin (98% on the same names); the classifier still feeds the taste model and the taste summary. LLM etymologies and meanings are unmeasured and can be wrong.
+- The chat agent's reply text is guarded only against recommending real names it wasn't given; an invented name in prose is not detected.
 - The usage data is US-centric; the main dataset starts in 1970, with pre-1970 counts added only as two coarse features.
-- A local LLM adds latency (tens of seconds for a full round).
+- A local LLM dominates latency. Measured on a laptop (11 runs per model, [`LATENCY.md`](api/eval/LATENCY.md)): candidate search takes about 0.1 s, the single description-writing call takes a median of 29 s with `gemma4:latest` (42 s at p95) or 42 s with `qwen3:8b`. `gemma4` failed to produce usable descriptions in 2 of 11 runs, which fell back to plain ML-written reasons; `qwen3:8b` had none.
 - The evaluation uses synthetic parents, not real user data.
 
 ## Run it
