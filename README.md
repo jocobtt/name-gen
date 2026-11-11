@@ -4,7 +4,9 @@ A web app that recommends baby names that **actually fit a family's constraints*
 
 Most "AI name generators" ask an LLM for names and hope. This one inverts that: **code decides which names are valid and how they rank; the LLM only explains them.** That makes the output predictable and testable, and the rules are enforced in code, so a hijacked model can't put a name that breaks them on screen (see the chat-agent tests below).
 
-<!-- TODO: add a screenshot or a short screen recording of a full session here -->
+![A results round: five ranked names with origin, fit score, meaning and nickname, plus the refine chat](docs/screenshot.jpg)
+
+*One round for a made-up family: names are chosen by code and ranked against the family's constraints; the LLM only wrote the descriptions.*
 
 ## What it does
 
