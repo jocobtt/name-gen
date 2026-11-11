@@ -224,6 +224,37 @@ LAST_NAMES = ["Smith", "Braswell", "Nguyen", "Garcia", "Okafor", "Kowalski", "Le
 LENGTH_SYLLABLES = {"short": (1, 2), "medium": (2, 3), "long": (3, 99)}
 
 
+def sample_scenario(world: World, rng: random.Random) -> SimpleNamespace:
+    """One random parent: constraints plus liked/rejected names (shared with baselines.py)."""
+    sex = rng.choice("FM")
+    uni = world.universe[sex]
+    gender = "girl" if sex == "F" else "boy"
+    letter = rng.choice("ABCDEFGHIJKLMNOPRSTV") if rng.random() < 0.5 else None
+    length = rng.choice(["short", "medium", "long"]) if rng.random() < 0.5 else None
+    siblings = rng.sample(uni[:800], rng.choice([0, 1, 2]))
+    avoid = rng.sample(uni[:800], rng.choice([0, 2, 5]))
+    last = rng.choice(LAST_NAMES)
+    styles = rng.choice([[], ["classic"], ["modern"], ["unique"], ["short_and_punchy"]])
+    liked = rng.sample(uni[:1500], rng.choice([0, 2, 4]))
+    rejected = rng.sample(uni[:1500], rng.choice([0, 3]))
+    return SimpleNamespace(sex=sex, gender=gender, letter=letter, length=length, siblings=siblings,
+                           avoid=avoid, last=last, styles=styles, liked=liked, rejected=rejected)
+
+
+def independent_violations(world: World, name: str, sc: SimpleNamespace) -> list[str]:
+    """Constraint checks written independently of production `Constraints.violations`."""
+    low = name.lower()
+    bad = []
+    if sc.letter and name[0].upper() != sc.letter: bad.append(f"letter {sc.letter}")
+    if sc.length and not LENGTH_SYLLABLES[sc.length][0] <= count_syllables(name) <= LENGTH_SYLLABLES[sc.length][1]:
+        bad.append(f"length {sc.length}")
+    if any(low == s.lower() or name[0].upper() == s[0].upper() for s in sc.siblings): bad.append("sibling")
+    if low in {a.lower() for a in sc.avoid} | {x.lower() for x in sc.rejected}: bad.append("avoid/rejected")
+    if low == sc.last.lower(): bad.append("last name")
+    if world.ds.known_count(name, sc.sex) < MIN_COUNT: bad.append("not a real name")
+    return bad
+
+
 async def guarantee_suite(world: World, scenarios: int, rounds: int = 3, per_round: int = 5) -> dict:
     from agents import NameGenDeps, _make_pref_model, build_constraints, precompute_candidates
 
@@ -237,17 +268,10 @@ async def guarantee_suite(world: World, scenarios: int, rounds: int = 3, per_rou
     problems: list[str] = []
 
     for i in range(scenarios):
-        sex = rng.choice("FM")
-        uni = world.universe[sex]
-        gender = "girl" if sex == "F" else "boy"
-        letter = rng.choice("ABCDEFGHIJKLMNOPRSTV") if rng.random() < 0.5 else None
-        length = rng.choice(["short", "medium", "long"]) if rng.random() < 0.5 else None
-        siblings = rng.sample(uni[:800], rng.choice([0, 1, 2]))
-        avoid = rng.sample(uni[:800], rng.choice([0, 2, 5]))
-        last = rng.choice(LAST_NAMES)
-        styles = rng.choice([[], ["classic"], ["modern"], ["unique"], ["short_and_punchy"]])
-        liked = rng.sample(uni[:1500], rng.choice([0, 2, 4]))
-        rejected = rng.sample(uni[:1500], rng.choice([0, 3]))
+        sc = sample_scenario(world, rng)
+        sex, gender, letter, length = sc.sex, sc.gender, sc.letter, sc.length
+        siblings, avoid, last, styles = sc.siblings, sc.avoid, sc.last, sc.styles
+        liked, rejected = sc.liked, sc.rejected
 
         deps._liked_names, deps._rejected_names = liked, rejected
         deps.pref_model = _make_pref_model(deps, liked, rejected) if (liked or rejected) else None
@@ -269,15 +293,7 @@ async def guarantee_suite(world: World, scenarios: int, rounds: int = 3, per_rou
             for name in top:
                 counts["names"] += 1
                 low = name.lower()
-                # Independent checks — deliberately not calling Constraints.violations
-                bad = []
-                if letter and name[0].upper() != letter: bad.append(f"letter {letter}")
-                if length and not LENGTH_SYLLABLES[length][0] <= count_syllables(name) <= LENGTH_SYLLABLES[length][1]:
-                    bad.append(f"length {length}")
-                if any(low == s.lower() or name[0].upper() == s[0].upper() for s in siblings): bad.append("sibling")
-                if low in {a.lower() for a in avoid} | {x.lower() for x in rejected}: bad.append("avoid/rejected")
-                if low == last.lower(): bad.append("last name")
-                if world.ds.known_count(name, sex) < MIN_COUNT: bad.append("not a real name")
+                bad = independent_violations(world, name, sc)
                 if bad:
                     counts["violations"] += 1
                     problems.append(f"scenario {i} round {r}: {name} violates {', '.join(bad)}")

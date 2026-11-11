@@ -13,6 +13,8 @@ uses. Guarantees enforced in code, not by the prompt:
 from __future__ import annotations
 
 import dataclasses
+import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -34,6 +36,13 @@ from agents import (
 )
 
 _MAX_PRESENTED = 5
+_log = logging.getLogger(__name__)
+
+# Real names that are also ordinary sentence-opening words; ignored only at the start of a sentence.
+_SENTENCE_START_WORDS = {"will", "may", "hope", "mark", "pat", "art", "bill", "don", "rich", "frank",
+                         "dawn", "summer", "autumn"}
+_NAME_LIKE = re.compile(r"(?<![A-Za-z'])([A-Z][a-z]{2,14})(?![A-Za-z'])")
+_UNGROUNDED_MIN_USES = 1000     # same floor as the "is a real name" constraint
 
 
 @dataclass
@@ -235,6 +244,36 @@ def _history_text(history: list[dict]) -> str:
     return "Conversation so far:\n" + "\n".join(lines) + "\n\n" if lines else ""
 
 
+def ungrounded_names(reply: str, allowed_text: list[str], allowed_names: set[str],
+                     known: Any) -> list[str]:
+    """Real names the reply mentions that no tool returned and the parent never mentioned.
+
+    Cards are already gated in code; this closes the same gap for the prose, so the model cannot
+    *recommend* a name in text that it was not allowed to show. `known(name)` returns usage count.
+    """
+    allowed = {w.lower() for t in allowed_text for w in re.findall(r"[A-Za-z']+", t or "")} | allowed_names
+    out: list[str] = []
+    for m in _NAME_LIKE.finditer(reply):
+        word = m.group(1)
+        low = word.lower()
+        if low in allowed or word in out:
+            continue
+        before = reply[: m.start()].rstrip()
+        if (not before or before[-1] in ".!?:\n") and low in _SENTENCE_START_WORDS:
+            continue
+        if known(word) >= _UNGROUNDED_MIN_USES:
+            out.append(word)
+    return out
+
+
+def _fallback_reply(cards: list[NameCandidate]) -> str:
+    if not cards:
+        return ("I couldn't find names that fit those constraints. Try relaxing the starting letter, "
+                "length or style.")
+    return "Here are " + ("a name" if len(cards) == 1 else f"{len(cards)} names") + \
+        " that fit your constraints and taste: " + ", ".join(c.name for c in cards) + "."
+
+
 async def run_refine(
     message: str,
     deps: NameGenDeps,
@@ -259,4 +298,19 @@ async def run_refine(
         for n in chosen
         if n.lower() in state.found and not constraints.violations(n)
     ]
-    return RefineResult(reply=result.output.strip(), candidates=cards)
+    reply = result.output.strip()
+
+    # The same rule for the prose: a name the model mentions must have come from a tool (or the parent)
+    data = deps.dataset
+    stray = ungrounded_names(
+        reply,
+        [message, *(m.get("content", "") for m in (history or [])), *(shown or []), *deps._liked_names,
+         *deps._rejected_names, getattr(base_request, "last_name", "") or "",
+         *(getattr(base_request, "siblings", None) or []), *(getattr(base_request, "names_to_avoid", None) or [])],
+        set(state.found),
+        lambda n: max(data.known_count(n, "F"), data.known_count(n, "M")),
+    )
+    if stray:
+        _log.warning("refine reply mentioned ungrounded names %s; replaced with a templated reply", stray)
+        reply = _fallback_reply(cards)
+    return RefineResult(reply=reply, candidates=cards)
