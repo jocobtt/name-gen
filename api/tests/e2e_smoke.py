@@ -90,7 +90,7 @@ def run_smoke(api_url: str) -> None:
     candidates = result_events[0]["data"]["candidates"]
     check("≥3 candidates returned", len(candidates) >= 3, str([c["name"] for c in candidates]))
 
-    print(f"\n  Candidates:")
+    print("\n  Candidates:")
     for c in candidates:
         sb = c.get("score_breakdown") or {}
         print(f"    {c['name']:12s}  score={c['score']:.2f}  origin={c['origin']}")
@@ -125,7 +125,7 @@ def run_smoke(api_url: str) -> None:
           f"({elapsed2:.1f}s)")
 
     candidates2 = result2[0]["data"]["candidates"]
-    print(f"\n  Second-run candidates:")
+    print("\n  Second-run candidates:")
     for c in candidates2:
         sb = c.get("score_breakdown") or {}
         affinity = sb.get("affinity", 0)
@@ -147,7 +147,7 @@ def run_smoke(api_url: str) -> None:
     print(f"\n  Similar to '{first_name}': {[s['name'] for s in sim[:5]]}")
 
     # 8. Next names — serve LLM-quality candidates from pool instantly
-    print(f"\n  Next names from pool…")
+    print("\n  Next names from pool…")
     t0 = time.time()
     r = client.post(f"{base}/next_names", json={
         "session_id": session_id,

@@ -94,8 +94,9 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "N", "W"]
-ignore = ["E501"]
+# Correctness gate (CI): syntax errors and pyflakes (undefined names, unused imports/variables).
+# Style rules are deliberately off; formatting is not what breaks users.
+select = ["E9", "F"]
 
 [tool.black]
 line-length = 120

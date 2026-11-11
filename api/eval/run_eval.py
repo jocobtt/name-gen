@@ -74,7 +74,7 @@ class World:
                 if split == "all" or SPLIT[label] == split:
                     self.personas[label] = (sex, kept)     # ...but only these are evaluated
 
-        print(f"[eval] embedding names…", flush=True)
+        print("[eval] embedding names…", flush=True)
         self._st = SentenceTransformer("all-MiniLM-L6-v2")
         every = sorted({n for s in "FM" for n in self.universe[s]} | {n for _, ns in self.all_personas.values() for n in ns})
         vecs = self._st.encode(every, batch_size=256, show_progress_bar=False)
@@ -269,7 +269,7 @@ async def guarantee_suite(world: World, scenarios: int, rounds: int = 3, per_rou
 
     for i in range(scenarios):
         sc = sample_scenario(world, rng)
-        sex, gender, letter, length = sc.sex, sc.gender, sc.letter, sc.length
+        gender, letter, length = sc.gender, sc.letter, sc.length
         siblings, avoid, last, styles = sc.siblings, sc.avoid, sc.last, sc.styles
         liked, rejected = sc.liked, sc.rejected
 

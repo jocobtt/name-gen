@@ -1,4 +1,3 @@
-import numpy as np
 
 from preferences import PreferenceModel, name_profile, spelling_profile, usage_arc
 
