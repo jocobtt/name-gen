@@ -2,7 +2,6 @@
 name = "baby-name-api"
 version = "0.1.0"
 description = "Baby Name Generator API with HuggingFace models and multiple generation methods"
-readme = "README.md"
 requires-python = ">=3.12"
 authors = [
     { name = "Jacob Braswell", email = "jacob@example.com" }
