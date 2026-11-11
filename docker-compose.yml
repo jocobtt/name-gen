@@ -170,7 +170,7 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-      start_period: 10m   # first boot seeds ~95k names into OpenSearch (took ~4.5 min); no failures count meanwhile
+      start_period: 10m   # first boot seeds ~8k names into OpenSearch (the old 95k-name index took ~4.5 min); no failures count meanwhile
 
   # Frontend Service (Next.js)
   name-frontend:

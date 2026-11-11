@@ -24,6 +24,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--opensearch-url", default="http://localhost:9200")
     p.add_argument("--index", default="baby_names")
     p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--min-count", type=int, default=1000,
+                   help="Skip names used fewer than this many times (1970-2021). 1000 matches the app's "
+                        "real-name floor, so skipped names could never be shown; 0 indexes everything.")
     p.add_argument("--verify", action="store_true", help="Run a test query after seeding")
     return p.parse_args()
 
@@ -78,7 +81,7 @@ def create_index_if_missing(client, index: str) -> None:
     print(f"Index '{index}' created.")
 
 
-def load_and_deduplicate() -> "pd.DataFrame":
+def load_and_deduplicate(min_count: int = 0) -> "pd.DataFrame":
     print("Loading jbrazzy/baby_names from HuggingFace...")
     from datasets import load_dataset
 
@@ -91,6 +94,9 @@ def load_and_deduplicate() -> "pd.DataFrame":
         .rename(columns={"Names": "name", "Sex": "sex"})
     )
     print(f"  Unique name-sex pairs: {len(deduped):,}")
+    if min_count:
+        deduped = deduped[deduped["count"] >= min_count].reset_index(drop=True)
+        print(f"  Kept {len(deduped):,} with at least {min_count:,} uses")
     return deduped
 
 
@@ -176,7 +182,7 @@ def main() -> None:
     wait_for_opensearch(client)
     create_index_if_missing(client, args.index)
 
-    df = load_and_deduplicate()
+    df = load_and_deduplicate(args.min_count)
     seed(client, args.index, df, args.batch_size)
 
     # Refresh index so documents are immediately searchable
