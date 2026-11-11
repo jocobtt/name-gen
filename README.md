@@ -147,7 +147,7 @@ The pipeline's 12 unclean rounds are all rounds with fewer than 5 names (parents
 - **A wrong data assumption:** the "classic = peaked early" style score was measuring nothing because the data starts in 1970. Found by inspecting why every name had a peak year of 2000 or later.
 - **Repeats:** liked names topped every round, and nothing tracked what had been shown. Added shown-name tracking, then phonetic variant blocking.
 - **Docker image bloat and slow rebuilds:** the default Linux PyTorch wheel pulled about 4 GB of CUDA libraries into a CPU-only service, dependencies were installed without the lockfile, and the embedding model re-downloaded on every code change. Now: CPU-only torch, `uv sync --frozen`, and source copied last.
-- **Startup that looked like failure:** first boot embedded all ~95k name-sex pairs into OpenSearch (about 4.5 minutes) and the health check gave up first. Fixed the grace period, then fixed the cause: names under 1,000 recorded uses can never be shown (the real-name floor), so only the 8,091 that can are indexed, which is 12x less to embed (the new boot time is not yet measured). The cost: the similar-names panel can't surface rare names (`--min-count 0` restores the full index).
+- **Startup that looked like failure:** first boot embedded all ~95k name-sex pairs into OpenSearch (about 4.5 minutes) and the health check gave up first. Fixed the grace period, then fixed the cause: names under 1,000 recorded uses can never be shown (the real-name floor), so only the 8,091 that can are indexed, which is 12x less to embed. Measured from a fresh clone on a laptop (images already built): seeding took 28 s and the API was ready 37 s after the container started. The cost: the similar-names panel can't surface rare names (`--min-count 0` restores the full index).
 
 ## Known limitations
 
@@ -170,7 +170,7 @@ docker compose up -d --build
 ```
 
 - Frontend: http://localhost:3000, API: http://localhost:8000 (set `API_PORT` / `FRONTEND_PORT` in `.env` to change)
-- The first start embeds about 8k names into OpenSearch (the API reports unhealthy until it finishes, expected to be roughly a tenth of the old 4.5 minutes; not yet timed); later starts are fast.
+- The first start embeds about 8k names into OpenSearch (the API reports unhealthy until it finishes, measured at 37 s on a laptop from a fresh clone, down from about 4.5 minutes); later starts are fast.
 - If the LLM is unreachable, recommendations still work with plain ML-generated explanations (heritage seeding is skipped); the refine chat needs it.
 
 ### Tests and evaluation
