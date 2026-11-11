@@ -184,6 +184,6 @@ api/src/
   name_dataset.py   usage statistics per name
 api/tests/          backend tests
 api/eval/           offline benchmark and guarantee audit
+DATA.md             data sources, licenses, and how each model file is built
 frontend/src/       Next.js app
-docs/dev-notes.md   original planning notes
 ```
