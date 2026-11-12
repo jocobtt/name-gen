@@ -1117,7 +1117,7 @@ async def run_fast_pipeline(
         blurbs = {b.name.strip().lower(): b for b in result.output.blurbs}
         trace.llm_status = "ok"
     except Exception as exc:
-        trace.llm_status, trace.llm_error = "fallback", f"{type(exc).__name__}: {exc}"
+        trace.llm_status, trace.llm_error = "fallback", f"{type(exc).__name__}: {str(exc)[:120]}"
         print(f"[agents] synthesis_agent failed ({exc}), using ML fallback text", flush=True)
 
     out = [_candidate_from_scored(c, blurbs.get(c["name"].lower())) for c in picked]

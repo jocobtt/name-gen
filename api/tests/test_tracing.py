@@ -173,3 +173,14 @@ def test_log_shown_fills_in_slots_for_non_explored_sources(sqlite_engine):
         trace = db.exec(select(RequestTrace)).one()
     assert [(m.name, m.explored, m.propensity) for m in meta] == [("Ella", False, 1.0), ("Mia", False, 1.0)]
     assert trace.source == "pool"
+
+
+async def test_llm_error_text_is_capped(monkeypatch):
+    """Exceptions can echo model output; only a short fragment is kept."""
+    async def boom(*a, **k):
+        raise RuntimeError("secret-looking " + "x" * 5000)
+
+    monkeypatch.setattr(agents.synthesis_agent, "run", boom)
+    deps = _deps(liked=["Lucy"])
+    await run_fast_pipeline(_req(), deps, n=3)
+    assert deps.trace.llm_error.startswith("RuntimeError: ") and len(deps.trace.llm_error) <= len("RuntimeError: ") + 120
