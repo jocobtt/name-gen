@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
 
 import replay as RP  # noqa: E402
 import trace_report as TR  # noqa: E402
-from db import FeedbackEvent, ImpressionMeta, LikedName, NameImpression, RejectedName, SessionPreferences, UserSession  # noqa: E402
+from db import FeedbackEvent, ImpressionMeta, NameImpression, SessionPreferences, UserSession  # noqa: E402
 
 T0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
 
@@ -104,14 +104,42 @@ def test_bootstrap_interval_brackets_the_mean():
     assert lo <= mean <= hi and lo < hi
 
 
+
+def _slot(sid, explored, outcome, eps=0.1):
+    return {"session_id": sid, "explored": explored, "epsilon": eps, "outcome": outcome}
+
+
 def test_exploration_summary_compares_randomised_slots_only():
-    rows = ([{"explored": False, "epsilon": 0.1, "outcome": "liked"}] * 60 + [{"explored": False, "epsilon": 0.1, "outcome": "ignored"}] * 40
-            + [{"explored": True, "epsilon": 0.1, "outcome": "liked"}] * 20 + [{"explored": True, "epsilon": 0.1, "outcome": "ignored"}] * 80
-            + [{"explored": False, "epsilon": 0.0, "outcome": "liked"}] * 500)      # epsilon=0 batches excluded
+    rows = []
+    for i in range(20):                                   # 20 sessions, each with 5 exploit and 5 explore slots
+        rows += [_slot(f"s{i}", False, "liked" if j < 3 else "ignored") for j in range(5)]
+        rows += [_slot(f"s{i}", True, "liked" if j < 1 else "ignored") for j in range(5)]
+    rows += [_slot("x", False, "liked", eps=0.0)] * 500       # epsilon=0 batches excluded
     s = RP.exploration_summary(rows)
-    assert s["exploit_n"] == 100 and s["explore_n"] == 100
-    assert s["lift"] == pytest.approx(0.4) and s["lift_half_width_95"] > 0
-    assert RP.exploration_summary([{"explored": False, "epsilon": 0.1, "outcome": "liked"}]) is None
+    assert s["exploit_n"] == 100 and s["explore_n"] == 100 and s["sessions"] == 20
+    assert s["lift"] == pytest.approx(0.4)
+    lo, hi = s["lift_ci_95"]
+    assert lo <= s["lift"] <= hi
+    assert RP.exploration_summary([_slot("a", False, "liked")]) is None          # nothing explored
+    assert RP.exploration_summary([_slot("a", True, "liked")]) is None           # nothing to compare against
+
+
+def test_exploration_interval_accounts_for_slots_sharing_a_session():
+    """Slots from one parent move together, so the honest interval is wider than the one that treats
+    every slot as independent."""
+    import math
+    rows = []
+    for i in range(12):        # half the parents like only the ranker's picks, half only the random ones
+        favours_ranker = i % 2 == 0
+        rows += [_slot(f"s{i}", False, "liked" if favours_ranker else "ignored") for _ in range(8)]
+        rows += [_slot(f"s{i}", True, "ignored" if favours_ranker else "liked") for _ in range(8)]
+    s = RP.exploration_summary(rows)
+    p1, p0, n1, n0 = s["exploit_like_rate"], s["explore_like_rate"], s["exploit_n"], s["explore_n"]
+    naive = 1.96 * math.sqrt(p1 * (1 - p1) / n1 + p0 * (1 - p0) / n0)
+    lo, hi = s["lift_ci_95"]
+    assert s["lift"] == pytest.approx(0.0)
+    assert (hi - lo) / 2 > naive * 1.5                    # independent-slots interval would be badly overconfident
+
 
 
 def test_load_sessions_reads_events_batches_and_gender_from_the_database(sqlite_engine):
@@ -125,15 +153,13 @@ def test_load_sessions_reads_events_batches_and_gender_from_the_database(sqlite_
         db.add(NameImpression(session_id="s1", batch_id="b", name="Max", rank=0, score=.5, score_breakdown_json="{}",
                               source="generate", ranker_version="v", n_likes=1, n_rejects=0, shown_at=at(5)))
         db.add(ImpressionMeta(batch_id="b", name="Max", explored=True, propensity=.02, epsilon=.1, ranker_rank=8))
-        db.add(LikedName(session_id="s1", name="Max"))
-        db.add(RejectedName(session_id="s1", name="Zed"))
+        db.add(FeedbackEvent(session_id="s1", action="like", name="Max", created_at=at(9)))
         db.commit()
     logs = RP.load_sessions(sqlite_engine)
     assert len(logs) == 1 and logs[0].sex == "M"
-    assert [e[2:] for e in logs[0].events] == [("like", "Leo")]
+    assert [e[2:] for e in logs[0].events] == [("like", "Leo"), ("like", "Max")]
     assert logs[0].batches[0].names == [("Max", 0, .5)]
-    rows = RP.exploration_rows(sqlite_engine)
-    assert rows == [{"explored": True, "epsilon": .1, "outcome": "liked"}]
+    assert RP.exploration_rows(sqlite_engine) == [{"session_id": "s1", "explored": True, "epsilon": .1, "outcome": "liked"}]
 
 
 # ---- trace report ---------------------------------------------------------------------------------
@@ -163,18 +189,38 @@ def test_wilson_interval_is_sane_at_the_extremes():
     assert hi == 1.0 and lo > 0.8
 
 
+
+def _seed_two_sessions(db):
+    for sid in ("a", "b"):
+        db.add(UserSession(id=sid))
+    db.commit()
+    for sid, name in (("a", "Max"), ("b", "Leo")):
+        db.add(NameImpression(session_id=sid, batch_id=f"b-{sid}", name=name, rank=0, score=.5, score_breakdown_json="{}",
+                              source="generate", ranker_version="v", n_likes=0, n_rejects=0, shown_at=at(5)))
+        db.add(ImpressionMeta(batch_id=f"b-{sid}", name=name, explored=sid == "a", propensity=.1, epsilon=.1, ranker_rank=7))
+    db.commit()
+
+
 def test_exploration_rows_can_be_restricted_to_one_split(sqlite_engine):
     with Session(sqlite_engine) as db:
-        for sid in ("a", "b"):
-            db.add(UserSession(id=sid))
-        db.commit()
-        for sid, name in (("a", "Max"), ("b", "Leo")):
-            db.add(NameImpression(session_id=sid, batch_id=f"b-{sid}", name=name, rank=0, score=.5, score_breakdown_json="{}",
-                                  source="generate", ranker_version="v", n_likes=0, n_rejects=0, shown_at=at(5)))
-            db.add(ImpressionMeta(batch_id=f"b-{sid}", name=name, explored=sid == "a", propensity=.1, epsilon=.1, ranker_rank=7))
-        db.add(LikedName(session_id="a", name="Max"))
+        _seed_two_sessions(db)
+        db.add(FeedbackEvent(session_id="a", action="like", name="Max", created_at=at(8)))
         db.commit()
     assert len(RP.exploration_rows(sqlite_engine)) == 2
-    only_a = RP.exploration_rows(sqlite_engine, {"a"})
-    assert only_a == [{"explored": True, "epsilon": .1, "outcome": "liked"}]
+    assert RP.exploration_rows(sqlite_engine, {"a"}) == [{"session_id": "a", "explored": True, "epsilon": .1, "outcome": "liked"}]
     assert RP.exploration_rows(sqlite_engine, set()) == []
+
+
+def test_outcome_is_the_first_reaction_so_a_later_unlike_does_not_rewrite_it(sqlite_engine):
+    """Replay and the exploration summary share one definition of outcome."""
+    with Session(sqlite_engine) as db:
+        _seed_two_sessions(db)
+        db.add(FeedbackEvent(session_id="a", action="like", name="Max", created_at=at(8)))
+        db.add(FeedbackEvent(session_id="a", action="unlike", name="Max", created_at=at(9)))
+        db.add(FeedbackEvent(session_id="b", action="reject", name="Leo", created_at=at(8)))
+        db.add(FeedbackEvent(session_id="b", action="like", name="Leo", created_at=at(9)))     # changed mind later
+        db.commit()
+    by_session = {r["session_id"]: r["outcome"] for r in RP.exploration_rows(sqlite_engine)}
+    assert by_session == {"a": "liked", "b": "rejected"}
+
+

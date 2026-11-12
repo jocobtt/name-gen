@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import random
 import statistics
 import sys
@@ -145,25 +144,41 @@ def bootstrap_ci(values: list[float], reps: int = 2000, seed: int = 0) -> tuple[
     return statistics.fmean(values), means[int(0.025 * reps)], means[int(0.975 * reps) - 1]
 
 
-def exploration_summary(rows: list[dict]) -> dict | None:
-    """Like rate of explored vs exploit slots, from impressions joined with their selection metadata.
+def exploration_summary(rows: list[dict], reps: int = 2000, seed: int = 0) -> dict | None:
+    """Like rate of exploit vs explore slots, from impressions joined with their selection metadata.
 
-    `rows` need: explored (bool), epsilon (float), outcome ("liked" / "rejected" / "ignored").
+    `rows` need: session_id, explored (bool), epsilon (float), outcome ("liked" / "rejected" / "ignored").
     Only batches produced with epsilon > 0 are comparable; each slot was randomized independently.
+    The interval is a bootstrap over *sessions*: slots in one session share a parent's taste, so
+    treating them as independent would understate the uncertainty.
     """
     rows = [r for r in rows if r["epsilon"] > 0]
-    ex = [r for r in rows if r["explored"]]
-    ep = [r for r in rows if not r["explored"]]
-    if not ex or not ep:
+    if not any(r["explored"] for r in rows) or all(r["explored"] for r in rows):
         return None
+    per: dict[str, list[int]] = {}           # session -> [exploit_n, exploit_liked, explore_n, explore_liked]
+    for r in rows:
+        c = per.setdefault(r["session_id"], [0, 0, 0, 0])
+        i = 2 if r["explored"] else 0
+        c[i] += 1
+        c[i + 1] += r["outcome"] == "liked"
+    totals = [sum(c[i] for c in per.values()) for i in range(4)]
+    lift = totals[1] / totals[0] - totals[3] / totals[2]
 
-    def rate(g: list[dict]) -> float:
-        return sum(r["outcome"] == "liked" for r in g) / len(g)
-
-    p1, p0 = rate(ep), rate(ex)
-    se = math.sqrt(p1 * (1 - p1) / len(ep) + p0 * (1 - p0) / len(ex))
-    return {"exploit_n": len(ep), "explore_n": len(ex), "exploit_like_rate": p1, "explore_like_rate": p0,
-            "lift": p1 - p0, "lift_half_width_95": 1.96 * se}
+    rng = random.Random(seed)
+    sessions = list(per.values())
+    lifts = []
+    for _ in range(reps):
+        t = [0, 0, 0, 0]
+        for c in rng.choices(sessions, k=len(sessions)):
+            for i in range(4):
+                t[i] += c[i]
+        if t[0] and t[2]:
+            lifts.append(t[1] / t[0] - t[3] / t[2])
+    lifts.sort()
+    nan = float("nan")
+    lo, hi = (lifts[int(0.025 * len(lifts))], lifts[int(0.975 * len(lifts)) - 1]) if len(lifts) >= 20 else (nan, nan)
+    return {"exploit_n": totals[0], "explore_n": totals[2], "exploit_like_rate": totals[1] / totals[0],
+            "explore_like_rate": totals[3] / totals[2], "lift": lift, "lift_ci_95": (lo, hi), "sessions": len(per)}
 
 
 # --------------------------------------------------------------------------------------
@@ -198,20 +213,32 @@ def load_sessions(engine) -> list[SessionLog]:
 
 
 def exploration_rows(engine, session_ids: set[str] | None = None) -> list[dict]:
-    """Impressions joined with how they were selected, optionally restricted to some sessions
-    (so a dev-split report never includes test-split sessions)."""
-    from db import ImpressionMeta, impression_outcomes
+    """Impressions joined with how they were selected, optionally restricted to some sessions (so a
+    dev-split report never includes test-split sessions).
+
+    The outcome uses the same definition as the replay: the user's *first* like or reject of the name
+    after it was shown, so a later un-like does not rewrite what happened.
+    """
+    from db import ImpressionMeta
     from sqlmodel import Session, select
 
+    by_batch: dict[str, tuple[SessionLog, Batch]] = {}
+    for s in load_sessions(engine):
+        if session_ids is None or s.session_id in session_ids:
+            for b in s.batches:
+                by_batch[b.batch_id] = (s, b)
+    reacted: dict[str, dict[str, str]] = {}
+    rows = []
     with Session(engine) as db:
-        outcomes = {(r["batch_id"], r["name"]): (r["session_id"], r["outcome"]) for r in impression_outcomes(db)}
-        rows = []
         for m in db.exec(select(ImpressionMeta)).all():
-            sid, outcome = outcomes.get((m.batch_id, m.name), (None, "ignored"))
-            if session_ids is not None and sid not in session_ids:
+            if m.batch_id not in by_batch:
                 continue
-            rows.append({"explored": m.explored, "epsilon": m.epsilon, "outcome": outcome})
-        return rows
+            s, b = by_batch[m.batch_id]
+            if m.batch_id not in reacted:
+                reacted[m.batch_id] = reactions_after(s.events, b.shown_at)
+            rows.append({"session_id": s.session_id, "explored": m.explored, "epsilon": m.epsilon,
+                         "outcome": reacted[m.batch_id].get(m.name, "ignored")})
+    return rows
 
 
 # --------------------------------------------------------------------------------------
@@ -358,10 +385,12 @@ def render(result: dict, split: str, expl: dict | None, simulated: bool) -> str:
         L.append(f"| {m} | {mu:.3f} | {lo:.3f} to {hi:.3f} | {diff} |")
     L.append("")
     if expl:
+        lo, hi = expl["lift_ci_95"]
+        ci = f"95% interval {lo:+.1%} to {hi:+.1%}" if lo == lo else "interval unavailable (too few sessions)"
         L += ["### Does the ranker's order matter? (randomized exploration slots)\n",
               f"Like rate of the ranker's own pick in a slot: {expl['exploit_like_rate']:.1%} (n={expl['exploit_n']}); "
               f"of a randomly drawn lower-ranked candidate in a slot: {expl['explore_like_rate']:.1%} (n={expl['explore_n']}). "
-              f"Lift {expl['lift']:+.1%} ± {expl['lift_half_width_95']:.1%} (95%, normal approximation, treats slots as independent).\n"]
+              f"Lift {expl['lift']:+.1%}, {ci} (bootstrap over {expl['sessions']} sessions).\n"]
     return "\n".join(L)
 
 
