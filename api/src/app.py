@@ -35,6 +35,7 @@ from db import (
     NamePoolEntry,
     create_tables,
     log_impressions,
+    log_failure_trace,
     log_trace,
     record_event,
     REJECT_REASONS,
@@ -264,15 +265,33 @@ async def _quick_candidates(
 def _log_shown(
     db: DbSession, session_id: str, candidates: list, source: str, trace: Trace | None = None
 ) -> None:
-    """Record what was shown, and the trace of how it was produced (never raises)."""
-    config_id, config = current_config()
-    batch_id = log_impressions(db, session_id, candidates, source, RANKER_VERSION, config_id, config)
-    trace = trace or Trace()
-    trace.source = source
-    if not trace.slots:    # selection was the ranker's own order (pool, quick, refine): no exploration
-        trace.slots = [{"name": c.name, "explored": False, "propensity": 1.0, "ranker_rank": i}
-                       for i, c in enumerate(candidates)]
-    log_trace(db, session_id, batch_id, trace, config_id)
+    """Record what was shown, and the trace of how it was produced.
+
+    Analytics must never cost the user their names: anything that goes wrong here is logged and dropped.
+    """
+    try:
+        config_id, config = current_config()
+        batch_id = log_impressions(db, session_id, candidates, source, RANKER_VERSION, config_id, config)
+        trace = trace or Trace()
+        trace.source = source
+        if not trace.slots:    # selection was the ranker's own order (pool, quick, refine): no exploration
+            trace.slots = [{"name": c.name, "explored": False, "propensity": 1.0, "ranker_rank": i}
+                           for i, c in enumerate(candidates)]
+        log_trace(db, session_id, batch_id, trace, config_id)
+    except Exception as exc:
+        print(f"[trace] not logged: {exc}", flush=True)
+
+
+def _log_failed(session_id: str | None, trace: Trace, source: str, exc: BaseException) -> None:
+    """Record a failed request in its own database session (the request's may be mid-error)."""
+    if not session_id:
+        return
+    try:
+        config_id, _ = current_config()
+    except Exception:
+        config_id = ""
+    with DbSession(db_engine) as fail_db:
+        log_failure_trace(fail_db, session_id, trace, source, exc, config_id)
 
 
 @app.post("/quick_names", response_model=QuickNamesResponse)
@@ -478,6 +497,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
         clear_unshown_entries(db, data.session_id)
 
     queue: asyncio.Queue = asyncio.Queue()
+    trace = Trace()
 
     async def run_agent() -> None:
         try:
@@ -487,6 +507,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
                 progress_queue=queue,
                 session_id=data.session_id,
                 db_session=db,
+                trace=trace,
             )
             output = await _run_pipeline(data, deps)
 
@@ -504,6 +525,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
 
             await queue.put({"type": "result", "data": output.model_dump()})
         except Exception as e:
+            _log_failed(data.session_id, trace, "generate", e)
             await queue.put({"type": "error", "message": str(e)})
         finally:
             await queue.put(None)
@@ -535,6 +557,7 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
     prefs = get_session_preferences(db, data.session_id) or {}
     gender = prefs.get("gender") or data.gender
     queue: asyncio.Queue = asyncio.Queue()
+    trace = Trace()
 
     async def run_agent() -> None:
         try:
@@ -547,6 +570,7 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
                 progress_queue=queue,
                 session_id=data.session_id,
                 db_session=db,
+                trace=trace,
             )
             with deps.trace.stage("refine_total"):
                 result = await run_refine(
@@ -561,6 +585,7 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
                     _log_shown(pool_db, data.session_id, result.candidates, "refine", deps.trace)
             await queue.put({"type": "result", "data": result.model_dump()})
         except Exception as e:
+            _log_failed(data.session_id, trace, "refine", e)
             from openai import APIConnectionError, APITimeoutError
             cause = e.__cause__ or e
             if isinstance(cause, (APIConnectionError, APITimeoutError)):

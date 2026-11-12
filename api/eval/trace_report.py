@@ -49,7 +49,12 @@ def summarize(rows: list[dict]) -> dict:
     for r in rows:
         for stage, secs in r["stages"].items():
             stage_times[stage].append(secs)
+    failed = [r for r in rows if r["llm_status"] == "error"]
     return {
+        "failed_n": len(failed),
+        "failed_ci": wilson(len(failed), len(rows)),
+        "failed_by_source": Counter(r["source"] for r in failed),
+        "failed_errors": Counter((r["llm_error"] or "")[:90] for r in failed).most_common(5),
         "n": len(rows),
         "by_source": Counter(r["source"] for r in rows),
         "llm_n": len(llm_rows),
@@ -63,6 +68,12 @@ def summarize(rows: list[dict]) -> dict:
 
 def render(s: dict) -> str:
     L = [f"{s['n']} request traces", "", "By source: " + ", ".join(f"{k} {v}" for k, v in s["by_source"].most_common())]
+    if s["failed_n"]:
+        lo, hi = s["failed_ci"]
+        L += ["", f"Requests that failed outright (no names returned): {s['failed_n']} of {s['n']} "
+                  f"({s['failed_n'] / s['n']:.0%}; 95% interval {lo:.0%} to {hi:.0%}); by source: "
+                  + ", ".join(f"{k} {v}" for k, v in s["failed_by_source"].most_common())]
+        L += [f"  x{c}  {err or '(no message)'}" for err, c in s["failed_errors"]]
     if s["llm_n"]:
         lo, hi = s["fallback_ci"]
         L += ["", f"LLM description step: {s['llm_n'] - s['fallback_n']} ok, {s['fallback_n']} fell back to plain text "
