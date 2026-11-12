@@ -197,16 +197,21 @@ def load_sessions(engine) -> list[SessionLog]:
     return [s for s in logs.values() if s.batches]
 
 
-def exploration_rows(engine) -> list[dict]:
-    from sqlmodel import Session
-
+def exploration_rows(engine, session_ids: set[str] | None = None) -> list[dict]:
+    """Impressions joined with how they were selected, optionally restricted to some sessions
+    (so a dev-split report never includes test-split sessions)."""
     from db import ImpressionMeta, impression_outcomes
-    from sqlmodel import select
+    from sqlmodel import Session, select
 
     with Session(engine) as db:
-        outcomes = {(r["batch_id"], r["name"]): r["outcome"] for r in impression_outcomes(db)}
-        return [{"explored": m.explored, "epsilon": m.epsilon, "outcome": outcomes.get((m.batch_id, m.name), "ignored")}
-                for m in db.exec(select(ImpressionMeta)).all()]
+        outcomes = {(r["batch_id"], r["name"]): (r["session_id"], r["outcome"]) for r in impression_outcomes(db)}
+        rows = []
+        for m in db.exec(select(ImpressionMeta)).all():
+            sid, outcome = outcomes.get((m.batch_id, m.name), (None, "ignored"))
+            if session_ids is not None and sid not in session_ids:
+                continue
+            rows.append({"explored": m.explored, "epsilon": m.epsilon, "outcome": outcome})
+        return rows
 
 
 # --------------------------------------------------------------------------------------
@@ -384,7 +389,7 @@ def main() -> None:
     if not sessions:
         sys.exit("No logged sessions with impressions found.")
     result = evaluate(sessions, build_rankers(world))
-    text = render(result, args.split, exploration_summary(exploration_rows(engine)), simulated=bool(args.simulate))
+    text = render(result, args.split, exploration_summary(exploration_rows(engine, {s.session_id for s in sessions})), simulated=bool(args.simulate))
     print(text)
     if args.out:
         Path(args.out).write_text(text)
