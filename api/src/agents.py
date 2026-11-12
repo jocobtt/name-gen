@@ -37,6 +37,9 @@ from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 
+from exploration import configured_epsilon, select_with_exploration
+from tracing import Trace, summarize_request
+
 if TYPE_CHECKING:
     from name_dataset import NameDataset
     from vector_search import VectorSearchService
@@ -162,6 +165,7 @@ class NameGenDeps:
     _liked_names: list = field(default_factory=list)          # list[str], parallel to _liked_embeddings
     _rejected_names: list = field(default_factory=list)       # list[str], parallel to _rejected_embeddings
     pref_model: Optional[Any] = field(default=None)           # preferences.PreferenceModel
+    trace: Trace = field(default_factory=Trace)               # per-request timings and LLM outcome
 
     async def emit(self, message: str, detail: str = "") -> None:
         if self.progress_queue is not None:
@@ -1074,26 +1078,33 @@ async def run_fast_pipeline(
     meaning/nickname/why. If it fails, the ML-only fallback text is used, so the
     user always gets valid names.
     """
+    trace = deps.trace
+    trace.request = summarize_request(data)
     await deps.emit("Loading preference profile")
-    await load_preferences(deps)
+    with trace.stage("preferences"):
+        await load_preferences(deps)
 
     constraints = build_constraints(data, deps)
     await deps.emit("Finding names that fit your criteria", "filtering + ranking…")
-    candidates = await precompute_candidates(
-        deps,
-        constraints,
-        cultural_background=getattr(data, "background1", None) or getattr(data, "background2", None),
-        preferred_length=getattr(data, "length", None),
-        preferred_letter=getattr(data, "starting_letter", None),
-        styles=getattr(data, "styles", None) or [],
-        n_candidates=max(n, 15),
-    )
+    with trace.stage("search"):
+        candidates = await precompute_candidates(
+            deps,
+            constraints,
+            cultural_background=getattr(data, "background1", None) or getattr(data, "background2", None),
+            preferred_length=getattr(data, "length", None),
+            preferred_letter=getattr(data, "starting_letter", None),
+            styles=getattr(data, "styles", None) or [],
+            n_candidates=max(n, 15),
+        )
     if not candidates:
         raise ValueError(
             "No names satisfy all of your constraints — try relaxing the starting letter, "
             "length, or avoid list."
         )
-    picked = candidates[:n]
+    # Optional, logged exploration (off unless EXPLORE_EPSILON > 0); substitutes are already valid
+    trace.epsilon = configured_epsilon()
+    trace.n_candidates = len(candidates)
+    picked, trace.slots = select_with_exploration(candidates, n, trace.epsilon)
 
     if not family_context:
         family_context = f"Baby's gender: {getattr(data, 'gender', 'unknown')}"
@@ -1101,9 +1112,12 @@ async def run_fast_pipeline(
     await deps.emit("Writing descriptions", "LLM synthesis…")
     blurbs: dict[str, NameBlurb] = {}
     try:
-        result = await synthesis_agent.run(build_synthesis_prompt(family_context, picked))
+        with trace.stage("synthesis"):
+            result = await synthesis_agent.run(build_synthesis_prompt(family_context, picked))
         blurbs = {b.name.strip().lower(): b for b in result.output.blurbs}
+        trace.llm_status = "ok"
     except Exception as exc:
+        trace.llm_status, trace.llm_error = "fallback", f"{type(exc).__name__}: {exc}"
         print(f"[agents] synthesis_agent failed ({exc}), using ML fallback text", flush=True)
 
     out = [_candidate_from_scored(c, blurbs.get(c["name"].lower())) for c in picked]
