@@ -466,6 +466,21 @@ def log_trace(db: Session, session_id: str, batch_id: str, trace, config_id: str
         print(f"[trace] not recorded: {exc}", flush=True)
 
 
+def log_failure_trace(db: Session, session_id: str, trace, source: str, exc: BaseException, config_id: str = "") -> None:
+    """Record that a request failed and why, so failure rates are visible alongside successes. Never raises."""
+    try:
+        db.add(RequestTrace(
+            trace_id=trace.trace_id, session_id=session_id, batch_id=f"failed-{trace.trace_id}", source=source,
+            config_id=config_id, request_json=json.dumps(trace.request, sort_keys=True),
+            stages_json=json.dumps(trace.stages, sort_keys=True), total_s=trace.total(), llm_status="error",
+            llm_error=f"{type(exc).__name__}: {str(exc)[:120]}", n_candidates=trace.n_candidates,
+        ))
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"[trace] failure not recorded: {e}", flush=True)
+
+
 def impression_outcomes(db: Session) -> list[dict]:
     """Every impression with its outcome: 'liked', 'rejected' or 'ignored'."""
     liked = {(r.session_id, r.name) for r in db.exec(select(LikedName)).all()}

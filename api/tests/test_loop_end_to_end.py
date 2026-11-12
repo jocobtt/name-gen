@@ -120,3 +120,33 @@ async def test_generate_endpoint_survives_an_llm_failure_and_records_why(client,
     assert meta == shown
     blob = trace.request_json
     assert "Rivera" not in blob and json.loads(blob)["gender"] == "girl"
+
+
+async def test_analytics_failure_never_breaks_serving(client, sqlite_engine, monkeypatch):
+    """If computing the build fingerprint (or any logging) blows up, the user still gets their names."""
+    def broken():
+        raise RuntimeError("fingerprint failed")
+
+    monkeypatch.setattr(app_module, "current_config", broken)
+    sid = (await client.post("/sessions")).json()["session_id"]
+    with Session(sqlite_engine) as db:
+        save_pool_entries(db, sid, [cand(n, 0.9 - i / 10) for i, n in enumerate(["Ella", "Mia", "Zoe"])])
+    r = await client.post("/next_names", json={"session_id": sid, "gender": "girl", "count": 3})
+    assert r.status_code == 200 and [c["name"] for c in r.json()["results"]] == ["Ella", "Mia", "Zoe"]
+
+
+async def test_failed_generation_is_traced_with_its_reason(client, sqlite_engine, monkeypatch):
+    """Failures are the most important thing to see in traces; they used to leave no record."""
+    monkeypatch.setattr(app_module, "_name_dataset", FakeDataset())
+    monkeypatch.setattr(app_module, "_vector_search", FakeVectors())
+    sid = (await client.post("/sessions")).json()["session_id"]
+    r = await client.post("/smart_generator_stream",
+                          json={"gender": "girl", "starting_letter": "Q", "session_id": sid})   # no Q names exist
+    events = [json.loads(line[5:]) for line in r.text.splitlines() if line.startswith("data:")]
+    assert any(e["type"] == "error" for e in events) and not any(e["type"] == "result" for e in events)
+
+    with Session(sqlite_engine) as db:
+        trace = db.exec(select(RequestTrace)).one()
+    assert trace.source == "generate" and trace.llm_status == "error"
+    assert "No names satisfy" in trace.llm_error and trace.batch_id.startswith("failed-")
+    assert "stages_json" in trace.model_dump() and {"preferences", "search"} <= set(json.loads(trace.stages_json))

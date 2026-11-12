@@ -224,3 +224,14 @@ def test_outcome_is_the_first_reaction_so_a_later_unlike_does_not_rewrite_it(sql
     assert by_session == {"a": "liked", "b": "rejected"}
 
 
+
+
+def test_trace_summary_counts_outright_failures_separately_from_fallbacks():
+    rows = [trow("ok")] * 6 + [trow("fallback", err="RuntimeError: slow")] \
+        + [trow("error", err="ValueError: No names satisfy all of your constraints", stages={"search": .2})] * 2 \
+        + [trow("error", source="refine", err="APIConnectionError: refused", stages={})]
+    s = TR.summarize(rows)
+    assert s["n"] == 10 and s["failed_n"] == 3 and s["llm_n"] == 7 and s["fallback_n"] == 1
+    assert s["failed_by_source"] == {"generate": 2, "refine": 1}
+    text = TR.render(s)
+    assert "failed outright" in text and "No names satisfy" in text and "3 of 10" in text
