@@ -161,3 +161,20 @@ def test_wilson_interval_is_sane_at_the_extremes():
     assert lo == 0.0 and 0 < hi < 0.2
     lo, hi = TR.wilson(20, 20)
     assert hi == 1.0 and lo > 0.8
+
+
+def test_exploration_rows_can_be_restricted_to_one_split(sqlite_engine):
+    with Session(sqlite_engine) as db:
+        for sid in ("a", "b"):
+            db.add(UserSession(id=sid))
+        db.commit()
+        for sid, name in (("a", "Max"), ("b", "Leo")):
+            db.add(NameImpression(session_id=sid, batch_id=f"b-{sid}", name=name, rank=0, score=.5, score_breakdown_json="{}",
+                                  source="generate", ranker_version="v", n_likes=0, n_rejects=0, shown_at=at(5)))
+            db.add(ImpressionMeta(batch_id=f"b-{sid}", name=name, explored=sid == "a", propensity=.1, epsilon=.1, ranker_rank=7))
+        db.add(LikedName(session_id="a", name="Max"))
+        db.commit()
+    assert len(RP.exploration_rows(sqlite_engine)) == 2
+    only_a = RP.exploration_rows(sqlite_engine, {"a"})
+    assert only_a == [{"explored": True, "epsilon": .1, "outcome": "liked"}]
+    assert RP.exploration_rows(sqlite_engine, set()) == []

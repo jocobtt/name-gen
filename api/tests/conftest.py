@@ -61,6 +61,10 @@ async def client(sqlite_engine, monkeypatch):
     monkeypatch.setattr(app_module, "create_tables", lambda: None)
     # Background steps open their own sessions on this engine — keep them off the real database
     monkeypatch.setattr(app_module, "db_engine", sqlite_engine)
+    # ...and code that imports the engine lazily (agents.load_preferences without a session) must not
+    # reach for the default DATABASE_URL either
+    import db as db_module
+    monkeypatch.setattr(db_module, "engine", sqlite_engine)
     monkeypatch.setattr(app_module, "_vector_search", MockVectorSearch())
     monkeypatch.setattr(app_module, "_name_dataset", MockNameDataset())
 
