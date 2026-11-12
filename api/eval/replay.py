@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import random
 import statistics
 import sys
@@ -142,6 +143,23 @@ def bootstrap_ci(values: list[float], reps: int = 2000, seed: int = 0) -> tuple[
     n = len(values)
     means = sorted(statistics.fmean(rng.choices(values, k=n)) for _ in range(reps))
     return statistics.fmean(values), means[int(0.025 * reps)], means[int(0.975 * reps) - 1]
+
+
+def t_interval(values: list[float]) -> tuple[float, float, float]:
+    """(mean, low, high) 95% t-interval over the values (here: per-session scores or paired differences).
+
+    Used for the report instead of the percentile bootstrap: calibration_study shows the bootstrap
+    claims differences too often with few sessions (15% false positives at 10 sessions), which is
+    where early real data will be.
+    """
+    from scipy import stats
+
+    n = len(values)
+    mean = statistics.fmean(values)
+    if n < 3:
+        return mean, float("nan"), float("nan")
+    half = stats.t.ppf(0.975, n - 1) * statistics.stdev(values) / math.sqrt(n)
+    return mean, mean - half, mean + half
 
 
 def exploration_summary(rows: list[dict], reps: int = 2000, seed: int = 0) -> dict | None:
@@ -370,17 +388,18 @@ def render(result: dict, split: str, expl: dict | None, simulated: bool) -> str:
     if len(per) < 20:
         L.append(f"> Only {len(per)} sessions: intervals below are wide and rankings between close methods are not reliable.\n")
     methods = sorted({m for v in per.values() for m in v}, key=lambda m: -statistics.fmean(v[m] for v in per.values() if m in v))
-    L += ["Mean within-batch AUC of liked over rejected names (0.5 = chance); 95% bootstrap interval over sessions.\n",
+    L += ["Mean within-batch AUC of liked over rejected names (0.5 = chance); 95% t-interval over sessions "
+          "(close to nominal coverage but slightly liberal below about 25 sessions, see REPLAY_CALIBRATION.md).\n",
           "| Method | AUC | 95% interval | vs shipped (paired) |", "|---|---|---|---|"]
     ref = "shipped (embeddings + profile)"
     for m in methods:
         vals = [v[m] for v in per.values() if m in v]
-        mu, lo, hi = bootstrap_ci(vals)
+        mu, lo, hi = t_interval(vals)
         diff = ""
         if m != ref and ref in methods:
             pairs = [v[m] - v[ref] for v in per.values() if m in v and ref in v]
             if pairs:
-                d, dlo, dhi = bootstrap_ci(pairs)
+                d, dlo, dhi = t_interval(pairs)
                 diff = f"{d:+.3f} ({dlo:+.3f} to {dhi:+.3f})"
         L.append(f"| {m} | {mu:.3f} | {lo:.3f} to {hi:.3f} | {diff} |")
     L.append("")
@@ -390,7 +409,8 @@ def render(result: dict, split: str, expl: dict | None, simulated: bool) -> str:
         L += ["### Does the ranker's order matter? (randomized exploration slots)\n",
               f"Like rate of the ranker's own pick in a slot: {expl['exploit_like_rate']:.1%} (n={expl['exploit_n']}); "
               f"of a randomly drawn lower-ranked candidate in a slot: {expl['explore_like_rate']:.1%} (n={expl['explore_n']}). "
-              f"Lift {expl['lift']:+.1%}, {ci} (bootstrap over {expl['sessions']} sessions).\n"]
+              f"Lift {expl['lift']:+.1%}, {ci} (percentile bootstrap over {expl['sessions']} sessions; "
+              "this interval is too narrow below about 25 sessions).\n"]
     return "\n".join(L)
 
 
