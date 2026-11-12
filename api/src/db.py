@@ -139,6 +139,40 @@ class FeedbackEvent(SQLModel, table=True):
     )
 
 
+class RequestTrace(SQLModel, table=True):
+    """One row per batch of suggestions: request shape, stage timings, LLM outcome. Joined to
+    name_impressions on batch_id. Holds counts and flags only, never the family's names."""
+    __tablename__ = "request_traces"
+
+    trace_id: str = Field(primary_key=True, max_length=40)
+    session_id: str = Field(foreign_key="user_sessions.id", index=True)
+    batch_id: str = Field(index=True)
+    source: str = Field(max_length=20)
+    config_id: str = Field(default="", max_length=20, index=True)
+    request_json: str
+    stages_json: str                      # {"search": 0.12, "synthesis": 29.4, ...} seconds
+    total_s: float
+    llm_status: str = Field(max_length=12, index=True)   # n/a | ok | fallback
+    llm_error: str = Field(default="", max_length=300)
+    n_candidates: int = 0
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class ImpressionMeta(SQLModel, table=True):
+    """How each shown name was selected. Separate from name_impressions so existing databases need
+    no migration. Join on (batch_id, name)."""
+    __tablename__ = "impression_meta"
+
+    id: int | None = Field(default=None, primary_key=True)
+    batch_id: str = Field(index=True)
+    name: str = Field(max_length=100)
+    trace_id: str = Field(default="", max_length=40)
+    explored: bool = False                # True if an exploration draw put this name in the slot
+    propensity: float = 1.0               # probability the policy gave this slot to this name
+    epsilon: float = 0.0
+    ranker_rank: int = 0                  # rank the ranker gave it (0 = best)
+
+
 REJECT_REASONS = ("too_common", "too_unusual", "dislike_sound", "family_or_ex", "meaning", "other")
 
 
@@ -408,6 +442,28 @@ def log_impressions(
         db.rollback()
         print(f"[impressions] not logged: {exc}", flush=True)
     return batch_id
+
+
+def log_trace(db: Session, session_id: str, batch_id: str, trace, config_id: str = "") -> None:
+    """Persist the request trace and per-impression selection metadata. Never raises."""
+    try:
+        db.add(RequestTrace(
+            trace_id=trace.trace_id, session_id=session_id, batch_id=batch_id, source=trace.source,
+            config_id=config_id, request_json=json.dumps(trace.request, sort_keys=True),
+            stages_json=json.dumps(trace.stages, sort_keys=True), total_s=trace.total(),
+            llm_status=trace.llm_status, llm_error=(trace.llm_error or "")[:300],
+            n_candidates=trace.n_candidates,
+        ))
+        for slot in trace.slots:
+            db.add(ImpressionMeta(
+                batch_id=batch_id, name=slot["name"], trace_id=trace.trace_id,
+                explored=bool(slot.get("explored")), propensity=float(slot.get("propensity", 1.0)),
+                epsilon=trace.epsilon, ranker_rank=int(slot.get("ranker_rank", 0)),
+            ))
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        print(f"[trace] not recorded: {exc}", flush=True)
 
 
 def impression_outcomes(db: Session) -> list[dict]:

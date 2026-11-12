@@ -26,6 +26,7 @@ from agents import (
 )
 from preferences import RANKER_VERSION  # noqa: F401  (re-exported for tests)
 from versioning import current_config
+from tracing import Trace
 from vector_search import VectorSearchService, get_vector_search_service
 from name_dataset import NameDataset, get_name_dataset
 from db import (
@@ -34,6 +35,7 @@ from db import (
     NamePoolEntry,
     create_tables,
     log_impressions,
+    log_trace,
     record_event,
     REJECT_REASONS,
     get_db,
@@ -259,9 +261,18 @@ async def _quick_candidates(
     return candidates
 
 
-def _log_shown(db: DbSession, session_id: str, candidates: list, source: str) -> None:
+def _log_shown(
+    db: DbSession, session_id: str, candidates: list, source: str, trace: Trace | None = None
+) -> None:
+    """Record what was shown, and the trace of how it was produced (never raises)."""
     config_id, config = current_config()
-    log_impressions(db, session_id, candidates, source, RANKER_VERSION, config_id, config)
+    batch_id = log_impressions(db, session_id, candidates, source, RANKER_VERSION, config_id, config)
+    trace = trace or Trace()
+    trace.source = source
+    if not trace.slots:    # selection was the ranker's own order (pool, quick, refine): no exploration
+        trace.slots = [{"name": c.name, "explored": False, "propensity": 1.0, "ranker_rank": i}
+                       for i, c in enumerate(candidates)]
+    log_trace(db, session_id, batch_id, trace, config_id)
 
 
 @app.post("/quick_names", response_model=QuickNamesResponse)
@@ -345,6 +356,7 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
     Automatically triggers a background LLM refill when pool runs low.
     """
     count = max(3, min(data.count or 5, 10))
+    trace = Trace()
     rejected_set = set(get_rejected_names(db, data.session_id))
     exclude = rejected_set | set(data.exclude_names or [])
 
@@ -364,7 +376,7 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
             refill_triggered = True
 
     if len(pool_results) >= count:
-        _log_shown(db, data.session_id, pool_results, "pool")
+        _log_shown(db, data.session_id, pool_results, "pool", trace)
         return NextNamesResponse(
             results=pool_results,
             source="pool",
@@ -375,12 +387,13 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
     # Gap — supplement with constraint-checked, preference-ranked names (no LLM)
     needed = count - len(pool_results)
     already_shown = {r.name for r in pool_results} | exclude
-    quick = await _quick_candidates(db, data.session_id, data.gender, needed, already_shown)
+    with trace.stage("quick_search"):
+        quick = await _quick_candidates(db, data.session_id, data.gender, needed, already_shown)
     quick_candidates = [_candidate_from_scored(c) for c in quick]
 
     source = "pool+quick" if pool_results else "quick"
     shown_now = (pool_results + quick_candidates)[:count]
-    _log_shown(db, data.session_id, shown_now, source)
+    _log_shown(db, data.session_id, shown_now, source, trace)
     return NextNamesResponse(
         results=shown_now,
         source=source,
@@ -483,7 +496,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
                     save_pool_entries(
                         pool_db, data.session_id, output.candidates, generation_run=0, shown=True
                     )
-                    _log_shown(pool_db, data.session_id, output.candidates, "generate")
+                    _log_shown(pool_db, data.session_id, output.candidates, "generate", deps.trace)
                 # Immediately start a background second generation to pre-fill the pool
                 prefs = get_session_preferences(db, data.session_id)
                 if prefs:
@@ -535,16 +548,17 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
                 session_id=data.session_id,
                 db_session=db,
             )
-            result = await run_refine(
-                data.message, deps, base, data.history or [],
-                shown=get_shown_names(db, data.session_id),
-            )
+            with deps.trace.stage("refine_total"):
+                result = await run_refine(
+                    data.message, deps, base, data.history or [],
+                    shown=get_shown_names(db, data.session_id),
+                )
             if result.candidates:
                 with DbSession(db_engine) as pool_db:
                     save_pool_entries(
                         pool_db, data.session_id, result.candidates, generation_run=0, shown=True
                     )
-                    _log_shown(pool_db, data.session_id, result.candidates, "refine")
+                    _log_shown(pool_db, data.session_id, result.candidates, "refine", deps.trace)
             await queue.put({"type": "result", "data": result.model_dump()})
         except Exception as e:
             from openai import APIConnectionError, APITimeoutError
