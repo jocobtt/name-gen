@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import func
 from sqlmodel import Field, Session, SQLModel, col, create_engine, select
 
 DATABASE_URL = os.getenv(
@@ -493,6 +494,57 @@ def log_failure_trace(db: Session, session_id: str, trace, source: str, exc: Bas
     except Exception as e:
         db.rollback()
         print(f"[trace] failure not recorded: {e}", flush=True)
+
+
+_SESSION_TABLES = (LikedName, RejectedName, SessionPreferences, NamePoolEntry, NameImpression, FeedbackEvent, RequestTrace)
+
+
+def delete_session_data(db: Session, session_id: str) -> dict[str, int]:
+    """Erase everything stored about one session, including the logs, and return rows removed per table.
+
+    Child tables go first (foreign keys), then the batch-keyed tables, which have no session column
+    and are found through the session's batches. Idempotent: an unknown session removes nothing.
+    """
+    batch_ids = {i.batch_id for i in db.exec(select(NameImpression).where(NameImpression.session_id == session_id)).all()}
+    batch_ids |= {t.batch_id for t in db.exec(select(RequestTrace).where(RequestTrace.session_id == session_id)).all()}
+    removed: dict[str, int] = {}
+    try:
+        if batch_ids:
+            for batch_model in (ImpressionMeta, BatchCandidate):
+                batch_rows = db.exec(select(batch_model).where(col(batch_model.batch_id).in_(batch_ids))).all()
+                removed[batch_model.__tablename__] = len(batch_rows)
+                for r in batch_rows:
+                    db.delete(r)
+        for model in _SESSION_TABLES:
+            rows = db.exec(select(model).where(col(model.session_id) == session_id)).all()
+            removed[model.__tablename__] = len(rows)
+            for r in rows:
+                db.delete(r)
+        db.flush()
+        parent = db.get(UserSession, session_id)
+        removed[UserSession.__tablename__] = 1 if parent else 0
+        if parent:
+            db.delete(parent)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return removed
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def stale_session_ids(db: Session, days: float, now: datetime | None = None) -> list[str]:
+    """Sessions whose latest activity (creation, feedback, or a batch shown) is more than `days` old."""
+    cutoff = _utc(now or datetime.now(timezone.utc)) - timedelta(days=days)
+    last: dict[str, datetime] = {s.id: _utc(s.created_at) for s in db.exec(select(UserSession)).all()}
+    for model, field in ((FeedbackEvent, "created_at"), (NameImpression, "shown_at"), (RequestTrace, "created_at")):
+        for sid, ts in db.exec(select(model.session_id, func.max(getattr(model, field))).group_by(model.session_id)).all():
+            if sid in last and ts is not None:
+                last[sid] = max(last[sid], _utc(ts))
+    return sorted(sid for sid, ts in last.items() if ts < cutoff)
 
 
 def impression_outcomes(db: Session) -> list[dict]:

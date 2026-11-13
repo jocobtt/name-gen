@@ -66,6 +66,17 @@ def summarize(rows: list[dict]) -> dict:
     }
 
 
+def check(s: dict, max_fallback: float | None, max_failure: float | None, min_requests: int = 20) -> list[str]:
+    """Alerts for rates that are confidently above a limit: the *lower* end of the 95% interval must exceed it,
+    so a couple of unlucky requests in a small sample do not fire an alert."""
+    alerts = []
+    if max_failure is not None and s["n"] >= min_requests and s["failed_ci"][0] > max_failure:
+        alerts.append(f"failure rate {s['failed_n']}/{s['n']} (95% interval from {s['failed_ci'][0]:.0%}) is above {max_failure:.0%}")
+    if max_fallback is not None and s["llm_n"] >= min_requests and s["fallback_ci"][0] > max_fallback:
+        alerts.append(f"LLM fallback rate {s['fallback_n']}/{s['llm_n']} (95% interval from {s['fallback_ci'][0]:.0%}) is above {max_fallback:.0%}")
+    return alerts
+
+
 def render(s: dict) -> str:
     L = [f"{s['n']} request traces", "", "By source: " + ", ".join(f"{k} {v}" for k, v in s["by_source"].most_common())]
     if s["failed_n"]:
@@ -102,13 +113,25 @@ def load_rows(engine) -> list[dict]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", help="database URL (default: the app's DATABASE_URL)")
+    ap.add_argument("--max-fallback-rate", type=float, help="exit 1 if the LLM fallback rate is confidently above this (e.g. 0.1)")
+    ap.add_argument("--max-failure-rate", type=float, help="exit 1 if requests that failed outright are confidently above this")
+    ap.add_argument("--min-requests", type=int, default=20, help="never alert on fewer requests than this")
     args = ap.parse_args()
     from sqlmodel import create_engine
 
     import db as app_db
 
     rows = load_rows(create_engine(args.db) if args.db else app_db.engine)
-    print(render(summarize(rows)) if rows else "No request traces logged yet.")
+    if not rows:
+        print("No request traces logged yet.")
+        return
+    summary = summarize(rows)
+    print(render(summary))
+    alerts = check(summary, args.max_fallback_rate, args.max_failure_rate, args.min_requests)
+    for a in alerts:
+        print(f"ALERT: {a}")
+    if alerts:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

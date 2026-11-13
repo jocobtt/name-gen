@@ -235,3 +235,14 @@ def test_trace_summary_counts_outright_failures_separately_from_fallbacks():
     assert s["failed_by_source"] == {"generate": 2, "refine": 1}
     text = TR.render(s)
     assert "failed outright" in text and "No names satisfy" in text and "3 of 10" in text
+
+
+def test_alerts_fire_only_when_the_rate_is_confidently_above_the_limit():
+    def rows(n_ok, n_fb):
+        return [{"source": "generate", "llm_status": "ok", "llm_error": "", "stages": {}, "total_s": 1, "config_id": "c", "llm_model": "m"}] * n_ok + \
+               [{"source": "generate", "llm_status": "fallback", "llm_error": "e", "stages": {}, "total_s": 1, "config_id": "c", "llm_model": "m"}] * n_fb
+
+    assert TR.check(TR.summarize(rows(95, 5)), 0.10, None) == []          # 5% observed, limit 10%
+    assert TR.check(TR.summarize(rows(3, 2)), 0.10, None) == []           # 40% observed but only 5 requests
+    assert TR.check(TR.summarize(rows(60, 40)), 0.10, None)               # 40% of 100: confidently above
+    assert TR.check(TR.summarize(rows(95, 5)), None, None) == []          # no limits set, never alerts
