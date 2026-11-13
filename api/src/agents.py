@@ -1109,6 +1109,7 @@ async def run_fast_pipeline(
     # Optional, logged exploration (off unless EXPLORE_EPSILON > 0); substitutes are already valid
     trace.epsilon = configured_epsilon()
     trace.n_candidates = len(candidates)
+    trace.candidates = [{"name": c["name"], "score": c.get("score", 0.0)} for c in candidates]
     picked, trace.slots = select_with_exploration(candidates, n, trace.epsilon)
 
     if not family_context:

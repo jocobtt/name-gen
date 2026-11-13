@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "eval"))
 import replay as RP  # noqa: E402
 import agents  # noqa: E402
 import app as app_module  # noqa: E402
-from db import ImpressionMeta, RequestTrace, RunConfig, save_pool_entries  # noqa: E402
+from db import BatchCandidate, ImpressionMeta, RequestTrace, RunConfig, save_pool_entries  # noqa: E402
 from tests.test_candidates import FakeDataset, FakeVectors  # noqa: E402
 from tests.test_impressions import cand  # noqa: E402
 
@@ -114,6 +114,8 @@ async def test_generate_endpoint_survives_an_llm_failure_and_records_why(client,
         trace = db.exec(select(RequestTrace)).one()
         cfg = db.get(RunConfig, trace.config_id)
         meta = names(db.exec(select(ImpressionMeta)).all())
+        pool = names(db.exec(select(BatchCandidate).order_by(BatchCandidate.ranker_rank)).all())
+    assert set(meta) <= set(pool) and len(pool) >= len(meta)            # the full candidate set is logged for off-policy use
     assert trace.source == "generate" and trace.llm_status == "fallback"
     assert "ollama unreachable" in trace.llm_error and {"preferences", "search"} <= set(json.loads(trace.stages_json))
     assert cfg is not None and "ranker" in json.loads(cfg.config_json)     # traces tie back to the build

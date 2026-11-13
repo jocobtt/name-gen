@@ -173,6 +173,18 @@ class ImpressionMeta(SQLModel, table=True):
     ranker_rank: int = 0                  # rank the ranker gave it (0 = best)
 
 
+class BatchCandidate(SQLModel, table=True):
+    """The validated candidate set a batch was chosen from, in the ranker's order. Dataset names only,
+    no user data. Lets an alternative ranker be evaluated off-policy (see eval/offpolicy.py)."""
+    __tablename__ = "batch_candidates"
+
+    id: int | None = Field(default=None, primary_key=True)
+    batch_id: str = Field(index=True)
+    name: str = Field(max_length=100)
+    ranker_rank: int
+    score: float
+
+
 REJECT_REASONS = ("too_common", "too_unusual", "dislike_sound", "family_or_ex", "meaning", "other")
 
 
@@ -460,6 +472,8 @@ def log_trace(db: Session, session_id: str, batch_id: str, trace, config_id: str
                 explored=bool(slot.get("explored")), propensity=float(slot.get("propensity", 1.0)),
                 epsilon=trace.epsilon, ranker_rank=int(slot.get("ranker_rank", 0)),
             ))
+        for rank, c in enumerate(getattr(trace, "candidates", None) or []):
+            db.add(BatchCandidate(batch_id=batch_id, name=c["name"], ranker_rank=rank, score=float(c.get("score", 0.0))))
         db.commit()
     except Exception as exc:
         db.rollback()

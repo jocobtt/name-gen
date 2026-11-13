@@ -26,6 +26,7 @@ class Trace:
     n_candidates: int = 0                              # validated candidates the selection chose from
     epsilon: float = 0.0                               # exploration rate in force for this request
     slots: list[dict[str, Any]] = field(default_factory=list)   # per shown slot, see exploration.py
+    candidates: list[dict[str, Any]] = field(default_factory=list)   # full candidate set {name, score}, ranker order
 
     @contextmanager
     def stage(self, name: str) -> Iterator[None]:
