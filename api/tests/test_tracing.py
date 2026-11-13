@@ -184,3 +184,36 @@ async def test_llm_error_text_is_capped(monkeypatch):
     deps = _deps(liked=["Lucy"])
     await run_fast_pipeline(_req(), deps, n=3)
     assert deps.trace.llm_error.startswith("RuntimeError: ") and len(deps.trace.llm_error) <= len("RuntimeError: ") + 120
+
+
+# ---- ReAct pipeline ---------------------------------------------------------------------------------
+
+async def _react(monkeypatch, extraction_fails: bool):
+    monkeypatch.setenv("USE_FAST_PIPELINE", "false")
+
+    async def research(prompt, deps=None):
+        return SimpleNamespace(output="".join(f"CANDIDATE {i}\nName: L{n}\nScore: 0.5\n" for i, n in enumerate(["ucy", "ila", "ena"], 1)))
+
+    async def extract(prompt):
+        if extraction_fails:
+            raise ValueError("bad json " + "x" * 500)
+        return SimpleNamespace(output=agents.RankedNamesOutput.model_construct(candidates=[]))
+
+    monkeypatch.setattr(agents.research_agent, "run", research)
+    monkeypatch.setattr(agents.extraction_agent, "run", extract)
+    deps = _deps(liked=["Lucy"])
+    out = await app_module._run_pipeline(app_module.SmartNameRequest(gender="girl", starting_letter="L"), deps)
+    return deps.trace, out
+
+
+async def test_react_pipeline_records_stages_and_ok(monkeypatch):
+    t, out = await _react(monkeypatch, extraction_fails=False)
+    assert {"research", "extraction", "validation"} <= set(t.stages)
+    assert t.llm_status == "ok" and t.request["gender"] == "girl"
+    assert t.n_candidates == len(out.candidates) and out.candidates       # constraint backfill still gives names
+
+
+async def test_react_extraction_failure_is_traced_as_fallback(monkeypatch):
+    t, out = await _react(monkeypatch, extraction_fails=True)
+    assert t.llm_status == "fallback" and t.llm_error.startswith("ValueError: ")
+    assert len(t.llm_error) <= len("ValueError: ") + 120 and "research" in t.stages and "extraction" in t.stages
