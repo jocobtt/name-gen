@@ -60,6 +60,32 @@ def _count_syllables(name: str) -> int:
     return max(1, len(re.findall(r"[aeiouAEIOU]+", name)))
 
 
+class OllamaChatModel(OpenAIChatModel):
+    """OpenAI-compatible chat model that never sends Ollama an assistant turn with null content.
+
+    Ollama answers HTTP 400 "invalid message content type: <nil>" to an assistant message that has
+    neither text nor tool calls (reproduced against Ollama directly; `content: ""` is accepted). A live
+    run hit exactly that 400 once in 20 synthesis calls. I could not reproduce it from the agent (24
+    direct runs, plus fake-server replays of empty, null, thinking-only and invalid-argument replies, none
+    produced such a message), so this is a guard against the one confirmed mechanism, not a proven
+    fix. It logs when it fires, and `last_request_shape` is printed on failure, so the next occurrence
+    shows whether this was the cause.
+    """
+
+    last_request_shape: str = ""
+
+    async def _map_messages(self, messages, model_request_parameters):  # type: ignore[no-untyped-def]
+        mapped = await super()._map_messages(messages, model_request_parameters)
+        for m in mapped:
+            if m.get("role") == "assistant" and m.get("content") is None and not m.get("tool_calls"):
+                m["content"] = ""     # type: ignore[typeddict-item]
+                print("[agents] replaced null assistant content with '' (Ollama rejects null)", flush=True)
+        self.last_request_shape = ",".join(
+            f"{m.get('role')}{'(tools)' if m.get('tool_calls') else ''}{'(null)' if m.get('content') is None else ''}"
+            for m in mapped)
+        return mapped
+
+
 def _make_model() -> OpenAIChatModel:
     model_name = os.getenv("LLM_MODEL", "gemma4:latest")
     base_url = os.getenv("OLLAMA_BASE_URL", "http://host.docker.internal:11434/v1")
@@ -69,7 +95,7 @@ def _make_model() -> OpenAIChatModel:
         base_url=base_url, api_key="ollama", max_retries=0,
         timeout=httpx.Timeout(180.0, connect=5.0),
     )
-    return OpenAIChatModel(model_name, provider=OpenAIProvider(openai_client=client))
+    return OllamaChatModel(model_name, provider=OpenAIProvider(openai_client=client))
 
 
 # ---------------------------------------------------------------------------
@@ -1124,7 +1150,8 @@ async def run_fast_pipeline(
         trace.llm_status = "ok"
     except Exception as exc:
         trace.llm_status, trace.llm_error = "fallback", f"{type(exc).__name__}: {str(exc)[:120]}"
-        print(f"[agents] synthesis_agent failed ({exc}), using ML fallback text", flush=True)
+        print(f"[agents] synthesis_agent failed ({exc}), using ML fallback text; "
+              f"last request roles: {getattr(synthesis_agent.model, 'last_request_shape', '?')}", flush=True)
 
     out = [_candidate_from_scored(c, blurbs.get(c["name"].lower())) for c in picked]
     return RankedNamesOutput(candidates=out)

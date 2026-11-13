@@ -10,11 +10,13 @@ the ranker. Nothing here changes what users see unless `EXPLORE_EPSILON` is set 
 | `name_impressions` | name shown | rank, score and breakdown, source, ranker version, how many likes/rejects the model had, `config_id` |
 | `run_configs` | distinct build | ranker version, hash of every prompt, LLM, embedding model, history-data hash, git SHA |
 | `feedback_events` | user action (append-only) | like, unlike, reject, unreject, reject reason, 1-5 round rating. Undo adds a row, so history survives |
-| `request_traces` | batch | request *shape* (which constraints were active, counts, never names), seconds per stage, LLM outcome (`ok` or `fallback`) and error, how many valid candidates it chose from |
+| `request_traces` | batch, and failed request | request *shape* (which constraints were active, counts, never names), seconds per stage, LLM outcome (`ok`, `fallback`, or `error` when no names could be returned) and the capped error text, how many valid candidates it chose from. Both the fast and the ReAct pipeline fill it (stages `preferences`/`search`/`synthesis`, or `research`/`extraction`/`validation`) |
 | `impression_meta` | name shown | whether exploration put it there, the probability of that choice, the rank the ranker gave it |
+| `batch_candidates` | candidate considered (fast pipeline) | the full validated candidate set a batch was chosen from, with the ranker's score. Dataset names only. Needed to judge other rankers off-policy |
 
-`request_traces` and `impression_meta` join to impressions on `batch_id` (and name). They are separate
-tables so existing databases keep working with no migration.
+The three new tables join to impressions on `batch_id` (and name). They are separate tables so existing databases
+keep working with no migration (`create_all` adds them; a test builds an old-schema database and checks nothing is lost).
+Logging never breaks serving: if recording a trace fails, the user still gets their names.
 
 ## Reading it
 
@@ -24,6 +26,10 @@ uv run python eval/impressions_report.py   # like/reject rates by rank, source, 
 uv run python eval/trace_report.py         # LLM fallback rate (by model), stage latency p50/p95, recurring errors
 uv run python eval/replay.py --split dev   # how would each ranker have ordered what users actually reacted to
 uv run python eval/replay.py --split test  # confirm on the held-out half before trusting a change
+uv run python eval/offpolicy.py            # inverse-propensity estimate of other rankers (needs EXPLORE_EPSILON > 0)
+uv run python eval/ranker_fidelity.py      # how far the replay's rebuilt model is from what the app really ranked
+uv run python eval/promote.py --candidate "<ranker>"   # PROMOTE / KEEP / REJECT / INSUFFICIENT, exit code 0/1/1/2
+uv run python eval/replay_calibration.py   # re-run the calibration of the comparison (writes REPLAY_CALIBRATION.md)
 ```
 
 ## The improvement loop
@@ -33,8 +39,14 @@ uv run python eval/replay.py --split test  # confirm on the held-out half before
 2. **Hypothesize** a ranker change (a weight, a feature, a different model).
 3. **Replay it.** `replay.py` rebuilds each session's taste signal as of each batch (from `feedback_events`, undo-aware),
    scores the batch's names with each candidate ranker, and compares within-batch AUC of liked over rejected names.
-   Intervals are a bootstrap over *sessions*, and sessions are split deterministically into dev and test halves,
-   so tune on dev and confirm on test.
+   The reference is the score the app actually logged (`deployed ranker (logged scores)`), not a rebuilt model.
+   Intervals are t-intervals over *sessions* (see calibration below), and sessions are split deterministically into
+   dev and test halves, so tune on dev and confirm on test.
+3b. **Estimate off-policy** when exploration is on: `offpolicy.py` reweights the logged reactions by how likely each
+   name was to be shown, to estimate the like rate a different ranker's top picks would have got, including names the
+   deployed ranker would not have shown.
+3c. **Decide.** `promote.py` applies a fixed rule: no decision below 25 sessions, promote only if the interval of the
+   paired difference is above the minimum gain and the off-policy estimate does not point the other way.
 4. **Check the offline suite** (`run_eval.py`, `smoke.py`) so the change doesn't regress the guarantees.
 5. **Ship it** with the ranker version bumped. The new `config_id` makes the effect visible in every later report.
 
@@ -46,6 +58,28 @@ so hard constraints still hold; the choice and its probability are logged. Becau
 explored slots with exploit slots is a randomized experiment on whether the ranker's order matters at all, which
 `replay.py` reports. It costs users an occasional slightly worse suggestion, so it is off by default and capped at 0.3.
 
+## How far to trust the comparison
+
+`eval/REPLAY_CALIBRATION.md` tests the decision itself on synthetic logs where the truth is known. Two rankers of equal
+quality should be flagged about 5% of the time. A percentile bootstrap over sessions flags them 15% of the time at 10
+sessions, so the report uses a t-interval (7.7% at 10 sessions, 5 to 7% at 25 to 60). Detecting a clear improvement
+takes about 25 sessions; a modest one (signal 1.0 vs 1.2) takes about 150. The exploration lift still uses a bootstrap
+and is too narrow below about 25 sessions. Property tests (random logs: AUC bounds, row-order invariance, no leakage
+between before and after a batch, anti-oracle = 1 minus oracle) cover the replay's logic.
+
+The off-policy estimate is validated on synthetic logs (within 0.03 of the true value for better, worse and equal
+rankers), but it is noisy: a lower-ranked candidate carries a weight of about 13 at epsilon 0.15, so 60 simulated
+sessions could not separate rankers that the replay separated clearly. Treat it as a cross-check, not the primary signal.
+
+## Seen in a live run
+
+A run through the real stack (Postgres, OpenSearch, Ollama `gemma4`) with 8 scripted sessions of test traffic, not real
+users. It showed what the traces are for: 1 of 20 synthesis calls failed with an Ollama HTTP 400 and the user still got
+names (ML-written text), recorded as a `fallback` with the error. The cause was narrowed to Ollama rejecting an assistant turn with null content, but the agent never produced one in 24 direct runs, so `OllamaChatModel` only guards that case and logs when it fires; if the 400 recurs, the logged request shape says where it really comes from. It also exposed that the replay's rebuilt "shipped"
+model agrees with the app's real order on only 3 of the top 5 names once a parent has reacted (rank correlation 0.59),
+because the app's score also includes style, length and letter terms. The replay now takes the logged deployed score as
+its reference, and `ranker_fidelity.py` reports the gap.
+
 ## What this can and cannot tell you
 
 - Replay scores rankers on the names the *shipped* ranker chose to show. It measures how well a ranker orders a
@@ -54,7 +88,7 @@ explored slots with exploit slots is a randomized experiment on whether the rank
 - Within-batch AUC needs a batch with at least one like and one reject. Most batches won't have both, so the report
   states how many were eligible; with few sessions the intervals are wide and it says so.
 - `eval/REPLAY_DEMO.md` was generated from **synthetic** sessions (rule-defined simulated parents) to check the harness, not
-  to say anything about real users. One check it passes: replaying the shipped ranker reproduces the scores that were
-  logged at the time, which shows the state reconstruction matches what the app saw.
+  to say anything about real users. The simulator logs with the same taste model the replay rebuilds, so the replay
+  matching it there only shows the state reconstruction is right. On real traffic the two differ (see above).
 - Traces store counts and flags, not names. Impressions and events do store the names users saw and reacted to,
   so treat the database as user data.
