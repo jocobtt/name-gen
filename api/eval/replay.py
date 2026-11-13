@@ -402,7 +402,7 @@ def render(result: dict, split: str, expl: dict | None, simulated: bool) -> str:
     methods = sorted({m for v in per.values() for m in v}, key=lambda m: -statistics.fmean(v[m] for v in per.values() if m in v))
     L += ["Mean within-batch AUC of liked over rejected names (0.5 = chance); 95% t-interval over sessions "
           "(close to nominal coverage but slightly liberal below about 25 sessions, see REPLAY_CALIBRATION.md).\n",
-          "| Method | AUC | 95% interval | vs shipped (paired) |", "|---|---|---|---|"]
+          "| Method | AUC | 95% interval | vs deployed (paired) |", "|---|---|---|---|"]
     ref = DEPLOYED
     for m in methods:
         vals = [v[m] for v in per.values() if m in v]

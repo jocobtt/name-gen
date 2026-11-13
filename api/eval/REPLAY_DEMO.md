@@ -6,7 +6,7 @@ Split: `all`. 43 sessions with at least one eligible batch of 60; 89 of 360 batc
 
 Mean within-batch AUC of liked over rejected names (0.5 = chance); 95% t-interval over sessions (close to nominal coverage but slightly liberal below about 25 sessions, see REPLAY_CALIBRATION.md).
 
-| Method | AUC | 95% interval | vs shipped (paired) |
+| Method | AUC | 95% interval | vs deployed (paired) |
 |---|---|---|---|
 | profile only | 0.662 | 0.568 to 0.756 | +0.003 (-0.084 to +0.090) |
 | taste model only (rebuilt: no style, length or letter terms) | 0.659 | 0.566 to 0.753 | +0.000 (+0.000 to +0.000) |
