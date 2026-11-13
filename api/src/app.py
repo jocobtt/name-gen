@@ -2,7 +2,7 @@ from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv())  # must run before any module that reads env vars
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -37,6 +37,7 @@ from db import (
     log_impressions,
     log_failure_trace,
     log_trace,
+    delete_session_data,
     record_event,
     REJECT_REASONS,
     get_db,
@@ -201,6 +202,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Trace-Id"],      # so the browser can read it and quote it in a bug report
 )
 
 
@@ -282,12 +284,14 @@ def _log_shown(
             trace.slots = [{"name": c.name, "explored": False, "propensity": 1.0, "ranker_rank": i}
                            for i, c in enumerate(candidates)]
         log_trace(db, session_id, batch_id, trace, config_id)
+        print(f"[trace] id={trace.trace_id} source={source} llm={trace.llm_status} total_s={trace.total()}", flush=True)
     except Exception as exc:
         print(f"[trace] not logged: {exc}", flush=True)
 
 
 def _log_failed(session_id: str | None, trace: Trace, source: str, exc: BaseException) -> None:
     """Record a failed request in its own database session (the request's may be mid-error)."""
+    print(f"[trace] id={trace.trace_id} source={source} FAILED {type(exc).__name__}", flush=True)
     if not session_id:
         return
     try:
@@ -372,7 +376,7 @@ async def _background_refill(session_id: str, prefs: dict) -> None:
 
 
 @app.post("/next_names", response_model=NextNamesResponse)
-async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
+async def next_names(data: NextNamesRequest, response: Response, db: DbSession = Depends(get_db)):
     """Serve the next batch of names from the pre-generated pool — no LLM wait.
 
     Falls back to /quick_names-style results when the pool is exhausted.
@@ -380,6 +384,7 @@ async def next_names(data: NextNamesRequest, db: DbSession = Depends(get_db)):
     """
     count = max(3, min(data.count or 5, 10))
     trace = Trace()
+    response.headers["X-Trace-Id"] = trace.trace_id
     rejected_set = set(get_rejected_names(db, data.session_id))
     exclude = rejected_set | set(data.exclude_names or [])
 
@@ -530,7 +535,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
             await queue.put({"type": "result", "data": output.model_dump()})
         except Exception as e:
             _log_failed(data.session_id, trace, "generate", e)
-            await queue.put({"type": "error", "message": str(e)})
+            await queue.put({"type": "error", "message": str(e), "trace_id": trace.trace_id})
         finally:
             await queue.put(None)
 
@@ -548,7 +553,7 @@ async def smart_name_generator_stream(data: SmartNameRequest, db: DbSession = De
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Trace-Id": trace.trace_id},
     )
 
 
@@ -600,7 +605,7 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
                 )
             else:
                 msg = str(e)
-            await queue.put({"type": "error", "message": msg})
+            await queue.put({"type": "error", "message": msg, "trace_id": trace.trace_id})
         finally:
             await queue.put(None)
 
@@ -618,7 +623,7 @@ async def refine_stream(data: RefineRequest, db: DbSession = Depends(get_db)):
     return StreamingResponse(
         event_generator(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "X-Trace-Id": trace.trace_id},
     )
 
 
@@ -634,6 +639,12 @@ def create_session(db: DbSession = Depends(get_db)):
     db.commit()
     db.refresh(row)
     return {"session_id": row.id}
+
+
+@app.delete("/sessions/{session_id}")
+def delete_session(session_id: str, db: DbSession = Depends(get_db)):
+    """Erase everything stored about a session: names, reactions, preferences, and the logs derived from them."""
+    return {"deleted": delete_session_data(db, session_id)}
 
 
 @app.get("/sessions/{session_id}/liked-names")
