@@ -309,7 +309,7 @@ def simulate(world, engine, n_sessions: int, epsilon: float = 0.15, rounds: int 
     import rule_benchmark as RB
     import run_eval as R
     import session_sim as SS
-    from db import (FeedbackEvent, ImpressionMeta, LikedName, NameImpression, RejectedName, SessionPreferences,
+    from db import (BatchCandidate, RequestTrace, FeedbackEvent, ImpressionMeta, LikedName, NameImpression, RejectedName, SessionPreferences,
                     SQLModel, UserSession)
     from exploration import select_with_exploration
     from sqlmodel import Session
@@ -360,6 +360,11 @@ def simulate(world, engine, n_sessions: int, epsilon: float = 0.15, rounds: int 
                                           n_likes=len(likes), n_rejects=len(rejects), shown_at=clock))
                     db.add(ImpressionMeta(batch_id=batch, name=n, explored=slot["explored"], propensity=slot["propensity"],
                                           epsilon=epsilon, ranker_rank=slot["ranker_rank"]))
+                for k, n in enumerate(ranked):               # the full candidate set, as the app now logs it
+                    db.add(BatchCandidate(batch_id=batch, name=n, ranker_rank=k, score=m.affinity(n)[0] or 0.0))
+                db.add(RequestTrace(trace_id=f"sim-{sid}-{r}", session_id=sid, batch_id=batch, source="generate",
+                                    request_json="{}", stages_json="{}", total_s=0.0, llm_status="n/a",
+                                    n_candidates=len(ranked)))
                 shown.update(names)
                 new_likes, new_rejects = SS.react(names, members, cond, rng)
                 for n in new_likes:
