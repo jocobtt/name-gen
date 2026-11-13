@@ -2,19 +2,19 @@
 
 **These are synthetic sessions generated to check the harness; they say nothing about real users.**
 
-Split: `all`. 37 sessions with at least one eligible batch of 52; 74 of 312 batches eligible (0 skipped for no taste signal yet, 238 for no liked-and-rejected pair); 253 labelled impressions.
+Split: `all`. 43 sessions with at least one eligible batch of 60; 89 of 360 batches eligible (0 skipped for no taste signal yet, 271 for no liked-and-rejected pair); 303 labelled impressions.
 
-Mean within-batch AUC of liked over rejected names (0.5 = chance); 95% bootstrap interval over sessions.
+Mean within-batch AUC of liked over rejected names (0.5 = chance); 95% t-interval over sessions (close to nominal coverage but slightly liberal below about 25 sessions, see REPLAY_CALIBRATION.md).
 
 | Method | AUC | 95% interval | vs shipped (paired) |
 |---|---|---|---|
-| profile only | 0.657 | 0.555 to 0.752 | +0.001 (-0.086 to +0.096) |
-| shipped (embeddings + profile) | 0.656 | 0.558 to 0.743 |  |
-| as shown (logged score) | 0.656 | 0.558 to 0.743 | +0.000 (+0.000 to +0.000) |
-| popularity | 0.507 | 0.414 to 0.604 | -0.149 (-0.313 to +0.014) |
-| random | 0.481 | 0.380 to 0.582 | -0.175 (-0.316 to -0.028) |
-| embeddings only | 0.470 | 0.367 to 0.579 | -0.185 (-0.318 to -0.046) |
+| profile only | 0.662 | 0.568 to 0.756 | +0.003 (-0.084 to +0.090) |
+| taste model only (rebuilt: no style, length or letter terms) | 0.659 | 0.566 to 0.753 | +0.000 (+0.000 to +0.000) |
+| deployed ranker (logged scores) | 0.659 | 0.566 to 0.753 |  |
+| random | 0.505 | 0.409 to 0.601 | -0.155 (-0.292 to -0.017) |
+| embeddings only | 0.488 | 0.382 to 0.594 | -0.172 (-0.299 to -0.044) |
+| popularity | 0.485 | 0.392 to 0.577 | -0.175 (-0.338 to -0.012) |
 
 ### Does the ranker's order matter? (randomized exploration slots)
 
-Like rate of the ranker's own pick in a slot: 59.8% (n=1315); of a randomly drawn lower-ranked candidate in a slot: 52.2% (n=245). Lift +7.5% ± 6.8% (95%, normal approximation, treats slots as independent).
+Like rate of the ranker's own pick in a slot: 59.1% (n=1502); of a randomly drawn lower-ranked candidate in a slot: 52.3% (n=298). Lift +6.7%, 95% interval +1.3% to +12.6% (percentile bootstrap over 60 sessions; this interval is too narrow below about 25 sessions).

@@ -29,8 +29,23 @@ uv run python eval/replay.py --split test  # confirm on the held-out half before
 uv run python eval/offpolicy.py            # inverse-propensity estimate of other rankers (needs EXPLORE_EPSILON > 0)
 uv run python eval/ranker_fidelity.py      # how far the replay's rebuilt model is from what the app really ranked
 uv run python eval/promote.py --candidate "<ranker>"   # PROMOTE / KEEP / REJECT / INSUFFICIENT, exit code 0/1/1/2
+uv run python eval/breakdowns.py           # like rate by shown position (and explored slots only), reject reasons by week
+uv run python eval/trace_report.py --max-failure-rate 0.05 --max-fallback-rate 0.15   # exit 1 only if confidently above
 uv run python eval/replay_calibration.py   # re-run the calibration of the comparison (writes REPLAY_CALIBRATION.md)
 ```
+
+## Debugging and privacy
+
+- Every generate, refine and next-names response carries an `X-Trace-Id` header (exposed to browsers via CORS), error events
+  in the streams carry `trace_id`, and the server logs `[trace] id=... source=... llm=... total_s=...` per request. A report
+  of "it was slow" or "it gave me nothing" maps to one row in `request_traces`.
+- `trace_report.py` can gate on rates: with `--max-failure-rate` / `--max-fallback-rate` it exits 1 only when the *lower*
+  end of the 95% interval is above the limit and there are at least `--min-requests` (20) requests, so a few unlucky
+  requests do not page anyone.
+- `DELETE /sessions/{id}` erases everything stored about a session, including its impressions, traces, candidate sets and
+  events (shared build fingerprints in `run_configs` are not user data and stay). `src/scripts/purge_old_sessions.py --days N
+  [--dry-run]` enforces a retention window by latest activity. There is no authentication in the app: a session id is the only
+  credential, so anyone holding it can read or erase that session, and the ids are random UUIDs.
 
 ## The improvement loop
 
@@ -82,6 +97,8 @@ its reference, and `ranker_fidelity.py` reports the gap.
 
 ## What this can and cannot tell you
 
+- Position effects: the raw like rate by shown position mixes position with ranker quality. `breakdowns.py` also shows
+  explored slots alone (random quality), which needs exploration on and is noisy at small n.
 - Replay scores rankers on the names the *shipped* ranker chose to show. It measures how well a ranker orders a
   shortlist, not whether it would have found better names outside it. Counterfactual claims beyond the exploration
   comparison need far more data than a small pilot.
