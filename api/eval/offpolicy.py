@@ -161,7 +161,7 @@ def render(result: dict, split: str) -> str:
     methods = sorted({m for v in per.values() for m in v}, key=lambda m: -statistics.fmean(v[m] for v in per.values() if m in v))
     ref = RP.DEPLOYED
     L += ["Estimated like rate per slot if each policy had chosen the names; 95% t-interval over sessions.\n",
-          "| Policy | Like rate per slot | 95% interval | vs app's own (paired) |", "|---|---|---|---|"]
+          "| Policy | Like rate per slot | 95% interval | vs deployed (paired) |", "|---|---|---|---|"]
     for m in methods:
         mu, lo, hi = RP.t_interval([v[m] for v in per.values() if m in v])
         lo, hi = max(0.0, lo), min(1.0, hi)          # a rate cannot leave [0, 1]
