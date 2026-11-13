@@ -26,7 +26,7 @@ from agents import (
 )
 from preferences import RANKER_VERSION  # noqa: F401  (re-exported for tests)
 from versioning import current_config
-from tracing import Trace
+from tracing import Trace, summarize_request
 from vector_search import VectorSearchService, get_vector_search_service
 from name_dataset import NameDataset, get_name_dataset
 from db import (
@@ -231,8 +231,12 @@ async def _run_pipeline(data: "SmartNameRequest", deps: NameGenDeps):
     """Fast (default) or ReAct pipeline; either way the result satisfies every hard constraint."""
     if os.getenv("USE_FAST_PIPELINE", "true").lower() == "true":
         return await run_fast_pipeline(data, deps, family_context=build_smart_prompt(data))
+    deps.trace.request = summarize_request(data)
     output = await run_smart_pipeline(build_smart_prompt(data), deps=deps)
-    return await validate_candidates(output, data, deps)
+    with deps.trace.stage("validation"):
+        result = await validate_candidates(output, data, deps)
+    deps.trace.n_candidates = len(result.candidates)
+    return result
 
 
 async def _quick_candidates(

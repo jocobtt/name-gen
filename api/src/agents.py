@@ -675,19 +675,24 @@ async def run_smart_pipeline(prompt: str, deps: NameGenDeps) -> RankedNamesOutpu
     plaintext report — so the 5-minute research run is never wasted.
     """
     # Phase 1 — gather information and produce a plaintext report
-    result1 = await research_agent.run(prompt, deps=deps)
+    with deps.trace.stage("research"):
+        result1 = await research_agent.run(prompt, deps=deps)
     research_report = result1.output
 
     # Phase 2 — convert the plaintext report to structured JSON (fresh context)
     await deps.emit("Formatting results", "Extracting structured candidates…")
     try:
-        result2 = await extraction_agent.run(
-            f"Research report:\n\n{research_report}\n\nExtract the 3 candidates as JSON."
-        )
+        with deps.trace.stage("extraction"):
+            result2 = await extraction_agent.run(
+                f"Research report:\n\n{research_report}\n\nExtract the 3 candidates as JSON."
+            )
+        deps.trace.llm_status = "ok"
         return result2.output
     except Exception as exc:
         print(f"[agents] extraction_agent failed ({exc}), trying regex fallback", flush=True)
         print(f"[agents] Research report:\n{research_report}", flush=True)
+        deps.trace.llm_status = "fallback"
+        deps.trace.llm_error = f"{type(exc).__name__}: {str(exc)[:120]}"
 
     return _parse_research_report(research_report)
 
