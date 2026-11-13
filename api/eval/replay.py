@@ -60,6 +60,13 @@ class SessionLog:
     batches: list[Batch] = field(default_factory=list)
 
 
+# The app's real ranking uses more than taste: style, length and letter fit plus small bonuses. The replay can
+# rebuild only the taste part from history, and on real traffic the two agree on just 3 of the top 5 picks once a
+# parent has reacted. So the reference for "is B better?" is the deployed score the app logged, not the rebuilt model.
+DEPLOYED = "deployed ranker (logged scores)"
+TASTE_ONLY = "taste model only (rebuilt: no style, length or letter terms)"
+
+
 def split_of(session_id: str) -> str:
     """Stable dev/test assignment, independent of insertion order or database."""
     return "dev" if int(hashlib.sha1(session_id.encode()).hexdigest(), 16) % 2 == 0 else "test"
@@ -131,7 +138,7 @@ def evaluate(
                 collected.setdefault(name, []).append(pairwise_auc(ranker(likes, rejects, s.sex, names), pos, neg))
             if include_logged:
                 logged = {n: sc for n, _r, sc in b.names}
-                collected.setdefault("as shown (logged score)", []).append(pairwise_auc(logged, pos, neg))
+                collected.setdefault(DEPLOYED, []).append(pairwise_auc(logged, pos, neg))
         if collected:
             per_session[s.session_id] = {m: statistics.fmean(v) for m, v in collected.items()}
     return {"per_session": per_session, "stats": stats}
@@ -289,7 +296,7 @@ def build_rankers(world) -> dict[str, Ranker]:
         r = random.Random(",".join(sorted(names)))
         return {n: r.random() for n in names}
 
-    return {"shipped (embeddings + profile)": shipped, "embeddings only": knn_only, "profile only": profile_only,
+    return {TASTE_ONLY: shipped, "embeddings only": knn_only, "profile only": profile_only,
             "popularity": popularity, "random": rand}
 
 
@@ -396,7 +403,7 @@ def render(result: dict, split: str, expl: dict | None, simulated: bool) -> str:
     L += ["Mean within-batch AUC of liked over rejected names (0.5 = chance); 95% t-interval over sessions "
           "(close to nominal coverage but slightly liberal below about 25 sessions, see REPLAY_CALIBRATION.md).\n",
           "| Method | AUC | 95% interval | vs shipped (paired) |", "|---|---|---|---|"]
-    ref = "shipped (embeddings + profile)"
+    ref = DEPLOYED
     for m in methods:
         vals = [v[m] for v in per.values() if m in v]
         mu, lo, hi = t_interval(vals)

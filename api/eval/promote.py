@@ -29,7 +29,7 @@ sys.path.insert(0, str(HERE.parent / "src"))
 import replay as RP  # noqa: E402
 
 MIN_SESSIONS = 25
-SHIPPED = "shipped (embeddings + profile)"
+SHIPPED = RP.DEPLOYED
 
 
 def decide(diffs: list[float], offpolicy_diffs: list[float] | None = None, min_gain: float = 0.0,
@@ -76,7 +76,7 @@ def main() -> None:
     batches, events, sex = OP.load_batches(engine, {s.session_id for s in sessions})
     if batches and any(b.epsilon > 0 for b in batches):
         op = OP.evaluate(batches, events, sex, {args.candidate: rankers[args.candidate]})["per_session"]
-        op_diffs = [v[args.candidate] - v["app's own order"] for v in op.values() if args.candidate in v]
+        op_diffs = [v[args.candidate] - v[RP.DEPLOYED] for v in op.values() if args.candidate in v]
 
     r = decide(diffs, op_diffs, args.min_gain)
     print(f"{r['decision']}: {r['reason']}")
