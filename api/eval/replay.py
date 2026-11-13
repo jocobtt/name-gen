@@ -400,6 +400,7 @@ def render(result: dict, split: str, expl: dict | None, simulated: bool) -> str:
     for m in methods:
         vals = [v[m] for v in per.values() if m in v]
         mu, lo, hi = t_interval(vals)
+        lo, hi = max(0.0, lo), min(1.0, hi)          # an AUC cannot leave [0, 1]; the t-interval can with few sessions
         diff = ""
         if m != ref and ref in methods:
             pairs = [v[m] - v[ref] for v in per.values() if m in v and ref in v]

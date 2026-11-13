@@ -102,3 +102,13 @@ def test_candidate_set_is_persisted_and_loadable(sqlite_engine):
     batches, _e, _s = OP.load_batches(sqlite_engine)
     assert len(batches) == 1 and batches[0].epsilon == 0.2 and batches[0].n == 2
     assert [c[0] for c in batches[0].candidates] == ["Ella", "Mia", "Zoe"]
+
+
+def test_report_warns_when_nobody_liked_anything_and_keeps_intervals_in_range():
+    out = {"per_session": {"a": {"app's own order": 0.0, "x": 0.0}, "b": {"app's own order": 0.0, "x": 0.0}},
+           "stats": {"batches": 4, "used": 4, "unsupported": 0, "cold_start": 0, "clipped": 0, "weights": 20, "liked_shown": 0}}
+    text = OP.render(out, "all")
+    assert "No shown name was liked" in text
+    out2 = {"per_session": {s: {"app's own order": v, "x": v} for s, v in zip("abcd", (0.0, 0.1, 1.0, 0.95))},
+            "stats": {**out["stats"], "liked_shown": 3}}
+    assert "-0." not in OP.render(out2, "all").split("| Policy")[1].split("\n")[2].split("|")[3]      # interval clamped at 0

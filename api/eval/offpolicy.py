@@ -85,7 +85,7 @@ def evaluate(batches: list[LoggedBatch], events_by_session: dict, sex_by_session
              max_weight: float = MAX_WEIGHT) -> dict:
     """Per-session IPS value for the app's own order and each ranker, on batches every policy can be judged on."""
     per: dict[str, dict[str, list[float]]] = {}
-    stats = {"batches": 0, "used": 0, "unsupported": 0, "cold_start": 0, "clipped": 0, "weights": 0}
+    stats = {"batches": 0, "used": 0, "unsupported": 0, "cold_start": 0, "clipped": 0, "weights": 0, "liked_shown": 0}
     for b in batches:
         stats["batches"] += 1
         events = events_by_session.get(b.session_id, [])
@@ -106,6 +106,7 @@ def evaluate(batches: list[LoggedBatch], events_by_session: dict, sex_by_session
             stats["unsupported"] += 1
             continue
         stats["used"] += 1
+        stats["liked_shown"] += len(liked & set(b.shown))
         for label, r in results.items():
             assert r is not None
             per.setdefault(b.session_id, {}).setdefault(label, []).append(r[0])
@@ -153,6 +154,8 @@ def render(result: dict, split: str) -> str:
          f"Split: `{split}`. {st['used']} of {st['batches']} logged batches used ({st['cold_start']} cold start, "
          f"{st['unsupported']} unsupported: a ranker picked a name the app could not have shown). "
          f"{st['clipped']} of {st['weights']} weights clipped at {MAX_WEIGHT:.0f}.\n"]
+    if st["used"] and not st["liked_shown"]:
+        L.append("> No shown name was liked in the used batches, so every estimate is 0. Nothing can be learned until users react.\n")
     if len(per) < 25:
         L.append(f"> Only {len(per)} sessions: intervals are wide and the comparison is liberal below about 25 (REPLAY_CALIBRATION.md).\n")
     methods = sorted({m for v in per.values() for m in v}, key=lambda m: -statistics.fmean(v[m] for v in per.values() if m in v))
@@ -161,6 +164,7 @@ def render(result: dict, split: str) -> str:
           "| Policy | Like rate per slot | 95% interval | vs app's own (paired) |", "|---|---|---|---|"]
     for m in methods:
         mu, lo, hi = RP.t_interval([v[m] for v in per.values() if m in v])
+        lo, hi = max(0.0, lo), min(1.0, hi)          # a rate cannot leave [0, 1]
         diff = ""
         if m != ref and ref in methods:
             d, dlo, dhi = RP.t_interval([v[m] - v[ref] for v in per.values() if m in v and ref in v])
