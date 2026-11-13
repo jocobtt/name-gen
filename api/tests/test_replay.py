@@ -74,7 +74,7 @@ def test_evaluate_scores_rankers_against_what_the_user_did():
     out = RP.evaluate([session()], {"oracle": oracle, "anti": anti})
     per = out["per_session"]["s"]
     assert per["oracle"] == 1.0 and per["anti"] == 0.0
-    assert per["as shown (logged score)"] == 1.0                # the shipped order put the liked names first
+    assert per[RP.DEPLOYED] == 1.0                # the shipped order put the liked names first
     assert out["stats"]["batches_eligible"] == 1 and out["stats"]["labelled_impressions"] == 4
 
 

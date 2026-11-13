@@ -89,7 +89,7 @@ def test_evaluate_invariants_on_random_logs():
         assert st["batches_eligible"] + st["skipped_cold_start"] + st["skipped_no_contrast"] == st["batches_total"]
         for per in out["per_session"].values():
             assert per["oracle"] == 1.0 and per["anti"] == 0.0               # anti = 1 - oracle
-            assert 0 <= per["as shown (logged score)"] <= 1
+            assert 0 <= per[RP.DEPLOYED] <= 1
 
         for s in sessions:                                                    # shuffling shown order changes nothing
             for b in s.batches:

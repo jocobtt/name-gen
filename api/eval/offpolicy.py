@@ -83,7 +83,7 @@ def batch_value(b: LoggedBatch, top: list[str], liked: set[str], max_weight: flo
 
 def evaluate(batches: list[LoggedBatch], events_by_session: dict, sex_by_session: dict, rankers: dict,
              max_weight: float = MAX_WEIGHT) -> dict:
-    """Per-session IPS value for the app's own order and each ranker, on batches every policy can be judged on."""
+    """Per-session IPS value for the deployed ranker and each rebuilt ranker, on batches every policy can be judged on."""
     per: dict[str, dict[str, list[float]]] = {}
     stats = {"batches": 0, "used": 0, "unsupported": 0, "cold_start": 0, "clipped": 0, "weights": 0, "liked_shown": 0}
     for b in batches:
@@ -97,7 +97,7 @@ def evaluate(batches: list[LoggedBatch], events_by_session: dict, sex_by_session
         liked = {a for a, r in reacted.items() if r == "liked"}
         names = [c[0] for c in b.candidates]
         order = {a: i for i, a in enumerate(names)}
-        tops = {"app's own order": names[: b.n]}
+        tops = {RP.DEPLOYED: names[: b.n]}
         for label, ranker in rankers.items():
             sc = ranker(likes, rejects, sex_by_session.get(b.session_id, "F"), names)
             tops[label] = sorted(names, key=lambda a: (-sc[a], order[a]))[: b.n]
@@ -159,7 +159,7 @@ def render(result: dict, split: str) -> str:
     if len(per) < 25:
         L.append(f"> Only {len(per)} sessions: intervals are wide and the comparison is liberal below about 25 (REPLAY_CALIBRATION.md).\n")
     methods = sorted({m for v in per.values() for m in v}, key=lambda m: -statistics.fmean(v[m] for v in per.values() if m in v))
-    ref = "app's own order"
+    ref = RP.DEPLOYED
     L += ["Estimated like rate per slot if each policy had chosen the names; 95% t-interval over sessions.\n",
           "| Policy | Like rate per slot | 95% interval | vs app's own (paired) |", "|---|---|---|---|"]
     for m in methods:

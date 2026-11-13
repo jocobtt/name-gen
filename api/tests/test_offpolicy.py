@@ -68,7 +68,7 @@ def test_ips_recovers_the_true_value_of_other_rankers():
         batches, events, sex, truth, scores = synthetic(rng, 40, eps=0.3)
         rankers = {lab: (lambda likes, rejects, s, names, sc=scores[lab]: {a: sc[a] for a in names}) for lab in ("good", "bad")}
         out = OP.evaluate(batches, events, sex, rankers, max_weight=1000)
-        for lab, key in (("good", "good"), ("bad", "bad"), ("app", "app's own order")):
+        for lab, key in (("good", "good"), ("bad", "bad"), ("app", OP.RP.DEPLOYED)):
             est[lab].append(statistics.fmean(v[key] for v in out["per_session"].values()))
             true[lab].append(statistics.fmean(truth[lab]))
     for lab in est:
@@ -105,10 +105,10 @@ def test_candidate_set_is_persisted_and_loadable(sqlite_engine):
 
 
 def test_report_warns_when_nobody_liked_anything_and_keeps_intervals_in_range():
-    out = {"per_session": {"a": {"app's own order": 0.0, "x": 0.0}, "b": {"app's own order": 0.0, "x": 0.0}},
+    out = {"per_session": {"a": {OP.RP.DEPLOYED: 0.0, "x": 0.0}, "b": {OP.RP.DEPLOYED: 0.0, "x": 0.0}},
            "stats": {"batches": 4, "used": 4, "unsupported": 0, "cold_start": 0, "clipped": 0, "weights": 20, "liked_shown": 0}}
     text = OP.render(out, "all")
     assert "No shown name was liked" in text
-    out2 = {"per_session": {s: {"app's own order": v, "x": v} for s, v in zip("abcd", (0.0, 0.1, 1.0, 0.95))},
+    out2 = {"per_session": {s: {OP.RP.DEPLOYED: v, "x": v} for s, v in zip("abcd", (0.0, 0.1, 1.0, 0.95))},
             "stats": {**out["stats"], "liked_shown": 3}}
     assert "-0." not in OP.render(out2, "all").split("| Policy")[1].split("\n")[2].split("|")[3]      # interval clamped at 0

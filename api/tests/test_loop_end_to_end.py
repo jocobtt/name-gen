@@ -66,7 +66,7 @@ async def test_replay_sees_the_state_before_the_batch_and_the_reactions_after_it
     assert out["stats"]["batches_eligible"] == 1 and out["stats"]["labelled_impressions"] == 4
     assert per["oracle"] == 1.0 and per["anti"] == 0.0
     assert seen["state"] == (["Seed"], [])        # reactions made after the batch are not leaked into the model
-    assert per["as shown (logged score)"] == 1.0   # the served order put the liked names first
+    assert per[RP.DEPLOYED] == 1.0   # the served order put the liked names first
 
 
 async def test_undo_through_the_api_changes_replay_state_but_not_history(client, sqlite_engine):
