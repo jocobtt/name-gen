@@ -24,6 +24,7 @@ from pydantic_ai.settings import ModelSettings
 
 from constraints import count_syllables
 from agents import (
+    family_background,
     NameCandidate,
     NameGenDeps,
     _candidate_from_scored,
@@ -149,7 +150,7 @@ async def search_names(
     cands = await precompute_candidates(
         deps,
         constraints,
-        cultural_background=origin or req.background1 or req.background2,
+        cultural_background=origin or family_background(req.background1, req.background2),
         preferred_length=req.length,
         preferred_letter=req.starting_letter,
         styles=req.styles,

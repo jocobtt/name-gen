@@ -499,6 +499,16 @@ def log_failure_trace(db: Session, session_id: str, trace, source: str, exc: Bas
 _SESSION_TABLES = (LikedName, RejectedName, SessionPreferences, NamePoolEntry, NameImpression, FeedbackEvent, RequestTrace)
 
 
+def get_sound_rejected_names(db: Session, session_id: str) -> list[str]:
+    """Names the parent currently rejects, whose latest stated reason is that they dislike the sound."""
+    rejected = set(get_rejected_names(db, session_id))
+    latest: dict[str, str] = {}
+    for e in db.exec(select(FeedbackEvent).where(FeedbackEvent.session_id == session_id).order_by(col(FeedbackEvent.id))).all():
+        if e.action in ("reject", "reject_reason") and e.name and e.reason:
+            latest[e.name] = e.reason
+    return [n for n, reason in latest.items() if reason == "dislike_sound" and n in rejected]
+
+
 def delete_session_data(db: Session, session_id: str) -> dict[str, int]:
     """Erase everything stored about one session, including the logs, and return rows removed per table.
 
