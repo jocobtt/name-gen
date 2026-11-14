@@ -190,6 +190,7 @@ class NameGenDeps:
     _rejected_embeddings: list = field(default_factory=list)  # list[np.ndarray]
     _liked_names: list = field(default_factory=list)          # list[str], parallel to _liked_embeddings
     _rejected_names: list = field(default_factory=list)       # list[str], parallel to _rejected_embeddings
+    _sound_rejected: list = field(default_factory=list)       # rejected with the reason "dislike the sound"
     pref_model: Optional[Any] = field(default=None)           # preferences.PreferenceModel
     trace: Trace = field(default_factory=Trace)               # per-request timings and LLM outcome
 
@@ -738,6 +739,7 @@ _VALID_ORIGINS = {"arabic", "celtic", "eastasian", "germanic", "greek",
 _ORIGIN_ALIASES = {
     "celtic": "celtic", "irish": "celtic", "scottish": "celtic", "scots": "celtic",
     "welsh": "celtic", "gaelic": "celtic", "breton": "celtic",
+    "swiss": "germanic", "austrian": "germanic",
     "german": "germanic", "dutch": "germanic", "english": "germanic", "anglo": "germanic",
     "italian": "latin", "spanish": "latin", "french": "latin", "portuguese": "latin",
     "latin": "latin", "roman": "latin", "romanian": "latin", "hispanic": "latin",
@@ -753,6 +755,22 @@ _ORIGIN_ALIASES = {
     "indian": "sanskrit", "sanskrit": "sanskrit", "hindu": "sanskrit",
     "greek": "greek",
 }
+
+
+def split_backgrounds(text: str | None) -> list[str]:
+    """'Swiss, Irish' -> ['Swiss', 'Irish']. Family heritage is often several cultures in one field."""
+    parts = re.split(r"\s*(?:,|;|/|&|\band\b|\+)\s*", text or "", flags=re.IGNORECASE)
+    seen: dict[str, str] = {}
+    for p in parts:
+        if p.strip():
+            seen.setdefault(p.strip().lower(), p.strip())
+    return list(seen.values())
+
+
+def family_background(*texts: str | None) -> str | None:
+    """Combine both parents' backgrounds into one string (None if neither is given)."""
+    parts = [p for t in texts for p in split_backgrounds(t)]
+    return ", ".join(dict.fromkeys(parts)) or None
 
 
 def resolve_origin(background: str | None) -> str | None:
@@ -920,8 +938,6 @@ async def precompute_candidates(
     """
     import random
 
-    import jellyfish
-
     from model_source.origin_classifier import predict_origin
     from model_source.statistical_model import score_name
 
@@ -949,7 +965,8 @@ async def precompute_candidates(
             seen.add(key)
             seeds.append(name.title())
 
-    origin_key = resolve_origin(cultural_background) or ""
+    backgrounds = split_backgrounds(cultural_background)
+    origin_keys = {o for b in backgrounds if (o := resolve_origin(b))}     # every stated heritage counts, not just the first
     if only is not None:
         seeds = [n.title() for n in only]
     else:
@@ -959,7 +976,7 @@ async def precompute_candidates(
                 _add(r.name)
 
         # --- Seed 2: cultural character model, when a background was stated ---
-        if origin_key in _VALID_ORIGINS:
+        for origin_key in sorted(origin_keys & _VALID_ORIGINS):
             try:
                 from model_source.char_model import generate_names
                 for name in await asyncio.to_thread(generate_names, origin_key, n=10):
@@ -968,10 +985,13 @@ async def precompute_candidates(
                 pass
 
         # --- Seed 2b: names the LLM knows are traditional for the stated heritage ---
-        if cultural_background:
-            for name in await heritage_names(cultural_background, sex):
-                heritage.add(name.lower())
-                _add(name)
+        # One list per stated heritage, interleaved, so no single culture fills the pool
+        per_heritage = [await heritage_names(b, sex, n=max(12, 40 // len(backgrounds))) for b in backgrounds]
+        for i in range(max((len(x) for x in per_heritage), default=0)):
+            for names in per_heritage:
+                if i < len(names):
+                    heritage.add(names[i].lower())
+                    _add(names[i])
 
         # --- Seed 3: the real-name universe, filtered by every hard constraint ---
         rows = deps.dataset.sex_stats(sex) if hasattr(deps.dataset, "sex_stats") else {}
@@ -1006,8 +1026,8 @@ async def precompute_candidates(
             for name in ranked[:_TOP_BY_TASTE] + random.sample(rest, min(15, len(rest))):
                 _add(name)
         else:
-            if origin_key in _VALID_ORIGINS:
-                matching = [n for n in universe[:2000] if predict_origin(n)["origin"] == origin_key]
+            if origin_keys & _VALID_ORIGINS:
+                matching = [n for n in universe[:2000] if predict_origin(n)["origin"] in origin_keys]
                 matched = set(matching)
                 universe = matching + [n for n in universe if n not in matched]
             # Top by popularity for familiarity + a random draw from the long tail for variety
@@ -1017,6 +1037,7 @@ async def precompute_candidates(
                 _add(name)
 
     # --- Full validation (incl. phonetic clash) + scoring ---
+    sound_endings = sound_rejected_endings(deps._sound_rejected, deps._liked_names)
     scored: list[dict] = []
     for name in seeds:
         if constraints.violations(name, allow_novel=False):
@@ -1033,9 +1054,11 @@ async def precompute_candidates(
             name, trend, preferred_length, preferred_letter, styles or [], affinity, stats=trend_data
         )
         total = result["total"]
+        if sound_endings and _ending(name) in sound_endings:
+            total = max(0.0, total - _SOUND_REJECT_PENALTY)      # "I don't like how these sound", said about this ending
         # Small recognisability bonus: prefers the standard spelling over rare variants
         total = min(1.0, total + 0.06 * max(0.0, min(1.0, (math.log10(max(trend_data.get("total_count", 1), 1)) - 3) / 3)))
-        if origin_key and origin_data["origin"] == origin_key:
+        if origin_data["origin"] in origin_keys:
             total = min(1.0, total + 0.04)   # soft nudge: the origin classifier is imperfect
         if name.lower() in heritage:
             total = min(1.0, total + 0.10)   # the LLM named it as traditional for this heritage
@@ -1051,18 +1074,59 @@ async def precompute_candidates(
         })
 
     scored.sort(key=lambda x: x["score"], reverse=True)
+    return _diverse_pick(scored, n_candidates)
 
-    # Drop spelling variants of an already-picked name (Aiden/Aidan/Ayden)
+
+# Diversity: a taste model rewards whatever the liked names share, so the top of the list tends to be one
+# cluster (all "-ton" names, all one culture). Each pick lowers the score of names that look like it.
+_ENDING_PENALTY = 0.05       # per already-picked name with the same last three letters
+_ORIGIN_PENALTY = 0.02       # per already-picked name beyond two with the same (predicted) origin
+_SOUND_REJECT_PENALTY = 0.12 # for an ending the parent has repeatedly said they dislike the sound of
+
+
+def _ending(name: str) -> str:
+    return name.lower()[-3:]
+
+
+def sound_rejected_endings(rejected_for_sound: list[str], liked: list[str]) -> set[str]:
+    """Endings (last three letters) at least two more rejected-for-sound names share than liked names do."""
+    from collections import Counter
+
+    bad = Counter(_ending(n) for n in rejected_for_sound)
+    good = Counter(_ending(n) for n in liked)
+    return {e for e, k in bad.items() if k - good[e] >= 2}
+
+
+def _diverse_pick(scored: list[dict], n: int) -> list[dict]:
+    """Greedy pick of `n` from score-sorted candidates, penalising look-alikes of what is already picked.
+
+    Also drops spelling variants of an already-picked name (Aiden/Aidan/Ayden). Scores are unchanged;
+    only the order and selection are, so the displayed score still means what it meant.
+    """
+    import jellyfish
+    from collections import Counter
+
+    pool = [(c, jellyfish.metaphone(c["name"])) for c in scored]
     out: list[dict] = []
     codes: set[str] = set()
-    for c in scored:
-        code = jellyfish.metaphone(c["name"])
-        if code in codes:
-            continue
+    endings: Counter = Counter()
+    origins: Counter = Counter()
+    while pool and len(out) < n:
+        best_i, best_val = -1, -1e9
+        for i, (c, code) in enumerate(pool):
+            if code in codes:
+                continue
+            val = (c["score"] - _ENDING_PENALTY * endings[_ending(c["name"])]
+                   - _ORIGIN_PENALTY * max(0, origins[c["origin"]] - 2))
+            if val > best_val:
+                best_i, best_val = i, val
+        if best_i < 0:
+            break
+        c, code = pool.pop(best_i)
         codes.add(code)
         out.append(c)
-        if len(out) >= n_candidates:
-            break
+        endings[_ending(c["name"])] += 1
+        origins[c["origin"]] += 1
     return out
 
 
@@ -1085,18 +1149,21 @@ async def load_preferences(deps: NameGenDeps) -> None:
     """Populate deps' liked/rejected lists and PreferenceModel from the session DB."""
     if not deps.session_id:
         return
-    from db import get_liked_names, get_rejected_names
+    from db import get_liked_names, get_rejected_names, get_sound_rejected_names
     if deps.db_session is not None:
         liked = get_liked_names(deps.db_session, deps.session_id)
         rejected = get_rejected_names(deps.db_session, deps.session_id)
+        sound = get_sound_rejected_names(deps.db_session, deps.session_id)
     else:
         from db import engine
         from sqlmodel import Session as _Session
         with _Session(engine) as tmp_db:
             liked = get_liked_names(tmp_db, deps.session_id)
             rejected = get_rejected_names(tmp_db, deps.session_id)
+            sound = get_sound_rejected_names(tmp_db, deps.session_id)
     deps._liked_names = list(liked)
     deps._rejected_names = list(rejected)
+    deps._sound_rejected = list(sound)
     deps.pref_model = await asyncio.to_thread(_make_pref_model, deps, liked, rejected)
 
 
@@ -1121,7 +1188,7 @@ async def run_fast_pipeline(
         candidates = await precompute_candidates(
             deps,
             constraints,
-            cultural_background=getattr(data, "background1", None) or getattr(data, "background2", None),
+            cultural_background=family_background(getattr(data, "background1", None), getattr(data, "background2", None)),
             preferred_length=getattr(data, "length", None),
             preferred_letter=getattr(data, "starting_letter", None),
             styles=getattr(data, "styles", None) or [],

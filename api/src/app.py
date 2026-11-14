@@ -13,6 +13,7 @@ from typing import Optional, List
 import os
 
 from agents import (
+    family_background,
     run_smart_pipeline,
     run_fast_pipeline,
     validate_candidates,
@@ -258,7 +259,7 @@ async def _quick_candidates(
     candidates: list[dict] = await precompute_candidates(
         deps,
         build_constraints(req, deps),
-        cultural_background=req.background1 or req.background2,
+        cultural_background=family_background(req.background1, req.background2),
         preferred_length=req.length,
         preferred_letter=req.starting_letter,
         styles=req.styles,

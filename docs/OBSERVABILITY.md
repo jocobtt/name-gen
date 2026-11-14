@@ -95,6 +95,17 @@ model agrees with the app's real order on only 3 of the top 5 names once a paren
 because the app's score also includes style, length and letter terms. The replay now takes the logged deployed score as
 its reference, and `ranker_fidelity.py` reports the gap.
 
+## Candidate diversity (found from a real session)
+
+A parent with heritage "Swiss, Irish" and "Chinese" got first batches that were almost all Irish (the second background was
+never used, and "Swiss, Irish" resolved to Irish only), and after a few likes the list collapsed into one cluster of
+"-ton/-son" names that they then rejected for sound, one by one. Fixes: every stated heritage is split out and seeded
+separately (interleaved), the candidate list is picked greedily with a penalty for look-alikes (same ending, same predicted
+origin beyond two), and an ending the parent has rejected for sound at least twice more than they liked it is scored
+down. The displayed score is unchanged, but the candidate order is no longer score-sorted, so the replay's "deployed
+ranker (logged scores)" reference ranks by score while the app showed the diversified order. Not fixed: a stated heritage
+whose names are rare in the US data (the Chinese case) still yields little, because names under 1,000 recorded uses are never shown.
+
 ## What this can and cannot tell you
 
 - Position effects: the raw like rate by shown position mixes position with ranker quality. `breakdowns.py` also shows
