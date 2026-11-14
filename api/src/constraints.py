@@ -46,6 +46,12 @@ def _norm(name: str) -> str:
     return name.strip().lower()
 
 
+# Names an LLM lists as traditional for a stated heritage may be rarer in the US data than the usual floor
+# (many are given to a few hundred children, not a few thousand). They must still be in the dataset with
+# at least this many recorded uses, so nothing invented gets through.
+HERITAGE_MIN_COUNT = 100
+
+
 @dataclass
 class Constraints:
     sex: str                                   # "M" | "F"
@@ -58,6 +64,7 @@ class Constraints:
     min_known_count: int = 0                   # 0 disables the "is a real name" check
     known_count: Optional[Callable[[str, str], int]] = None
     clash_fn: Optional[Callable[[str, str], dict]] = None
+    heritage_names: set[str] = field(default_factory=set)   # lowercase; held to HERITAGE_MIN_COUNT instead of min_known_count
 
     @classmethod
     def from_request(
@@ -125,7 +132,8 @@ class Constraints:
             out.append("same as last name")
 
         if not allow_novel and self.known_count and self.min_known_count:
-            if self.known_count(name, self.sex) < self.min_known_count:
+            floor = min(self.min_known_count, HERITAGE_MIN_COUNT) if low in self.heritage_names else self.min_known_count
+            if self.known_count(name, self.sex) < floor:
                 out.append("not an established name in the dataset")
 
         if out or skip_phonetic or not self.clash_fn:

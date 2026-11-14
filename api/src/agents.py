@@ -987,6 +987,7 @@ async def precompute_candidates(
         # --- Seed 2b: names the LLM knows are traditional for the stated heritage ---
         # One list per stated heritage, interleaved, so no single culture fills the pool
         per_heritage = [await heritage_names(b, sex, n=max(12, 40 // len(backgrounds))) for b in backgrounds]
+        constraints.heritage_names |= {n.lower() for names in per_heritage for n in names}     # lower real-name floor for these
         for i in range(max((len(x) for x in per_heritage), default=0)):
             for names in per_heritage:
                 if i < len(names):

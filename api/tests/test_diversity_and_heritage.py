@@ -84,3 +84,37 @@ def test_sound_rejections_are_read_from_the_latest_reason_of_currently_rejected_
         D.record_event(db, "s", "reject_reason", "Bailey", reason="meaning")             # ...and here, away from sound
         D.remove_rejected_name(db, "s", "Braxton")                                       # un-rejected: no longer counts
         assert sorted(D.get_sound_rejected_names(db, "s")) == ["Layton", "Nolan"]
+
+
+# ---- rarer names for a stated heritage ------------------------------------------------------------------
+
+def test_a_heritage_listed_name_may_be_rarer_but_never_invented_or_for_other_reasons():
+    from constraints import Constraints
+    counts = {"Wei": 300, "Rareone": 40, "Emma": 90000}
+    c = Constraints(sex="M", min_known_count=1000, known_count=lambda n, s: counts.get(n.title(), 0))
+    assert c.violations("Wei") and c.violations("Rareone")               # below the usual floor: refused
+    c.heritage_names = {"wei", "rareone"}
+    assert c.violations("Wei") == []                                      # listed for the heritage and in the data: allowed
+    assert c.violations("Rareone")                                        # still refused: under 100 recorded uses
+    assert c.violations("Unknownname") and not c.violations("Emma")       # invented stays out; ordinary names unaffected
+    c.starting_letter = "L"
+    assert c.violations("Wei") == ["doesn't start with L"]               # other hard constraints still apply
+
+
+async def test_precompute_shows_a_rare_heritage_name_but_not_a_rare_name_without_one(monkeypatch):
+    import tests.test_candidates as TC
+
+    ds = TC.FakeDataset()
+    TC.NAMES["F"].append(("Lian", 400))                                    # rare: under the 1,000 floor
+    try:
+        async def fake_heritage(background, sex, n=40):
+            return ["Lian"] if background == "Chinese" else []
+
+        monkeypatch.setattr(agents, "heritage_names", fake_heritage)
+        c1 = TC._constraints()
+        with_h = await precompute_candidates(TC._deps(liked=["Lucy"]), c1, cultural_background="Chinese", n_candidates=12)
+        without = await precompute_candidates(TC._deps(liked=["Lucy"]), TC._constraints(), n_candidates=12)
+        assert "Lian" in [x["name"] for x in with_h]
+        assert "Lian" not in [x["name"] for x in without] and ds
+    finally:
+        TC.NAMES["F"].pop()
