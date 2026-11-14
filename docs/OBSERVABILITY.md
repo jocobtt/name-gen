@@ -103,8 +103,12 @@ never used, and "Swiss, Irish" resolved to Irish only), and after a few likes th
 separately (interleaved), the candidate list is picked greedily with a penalty for look-alikes (same ending, same predicted
 origin beyond two), and an ending the parent has rejected for sound at least twice more than they liked it is scored
 down. The displayed score is unchanged, but the candidate order is no longer score-sorted, so the replay's "deployed
-ranker (logged scores)" reference ranks by score while the app showed the diversified order. Not fixed: a stated heritage
-whose names are rare in the US data (the Chinese case) still yields little, because names under 1,000 recorded uses are never shown.
+ranker (logged scores)" reference ranks by score while the app showed the diversified order. Names an LLM lists as traditional for a stated heritage are now held to 100 recorded uses instead of 1,000 (they must still be
+in the dataset, so nothing is invented, and every other hard constraint applies). That surfaced "Jian" for Chinese; other
+real Chinese names (Wei, Ming, Hao, 225 to 355 uses) score 0.05 to 0.2 below mainstream names because tiny counts get a
+weak trend score, so they rarely reach the top. The LLM's "Chinese" list is also mostly English names common among Chinese
+families (Ethan, Kevin), and it differs from run to run. The offline guarantee audit does not set a heritage, so the 1,000-use
+guarantee in the README is audited for requests without one only.
 
 ## What this can and cannot tell you
 
