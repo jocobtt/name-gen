@@ -51,6 +51,7 @@ _FEATURES: dict[str, tuple[int, float]] = {
     "era": (5, 0.6),
     "arc": (6, 1.4),
     "now": (6, 0.6),
+    "trend": (5, 0.6),        # rising / stable / falling / unknown / none: learned from likes instead of a fixed score term
     "origin": (11, 0.5),
 }
 
@@ -157,6 +158,7 @@ def name_profile(name: str, stats: Optional[dict]) -> dict[str, str]:
         "era": era,
         "arc": usage_arc(stats),
         "now": band((stats or {}).get("c20")),
+        "trend": (stats or {}).get("trend") or "none",
         **spelling_profile(n),
     }
 

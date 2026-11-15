@@ -55,8 +55,12 @@ def score_name(
 
     Length/letter are hard-filtered upstream (constraints.py), so style and learned
     preference do the real ranking. With preference_affinity (PreferenceModel, 0–1):
-    trend 10%, length 5%, letter 5%, style 25%, affinity 55%. Without it:
+    length 5%, letter 5%, style 25%, affinity 65%. Without it (no likes yet):
     trend 25%, length 15%, letter 15%, style 45%.
+
+    Once there are likes the trend term is 0: a fixed bonus for rising names cost about 0.05 AUC on tastes that
+    do not care about trend (eval/DEPLOYED_SCORE.md), and the taste model now learns a trend preference from the
+    likes instead (the "trend" feature in preferences.py). `scores["trend"]` is still reported for display.
     """
     trend_s = _TREND_SCORES.get(trend, 0.5)
     length_s = _length_score(name, preferred_length)
@@ -65,8 +69,8 @@ def score_name(
 
     if preference_affinity is not None:
         total = round(
-            trend_s * 0.10 + length_s * 0.05 + letter_s * 0.05
-            + style_s * 0.25 + preference_affinity * 0.55,
+            length_s * 0.05 + letter_s * 0.05
+            + style_s * 0.25 + preference_affinity * 0.65,
             3,
         )
         scores = {

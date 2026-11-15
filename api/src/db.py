@@ -499,14 +499,23 @@ def log_failure_trace(db: Session, session_id: str, trace, source: str, exc: Bas
 _SESSION_TABLES = (LikedName, RejectedName, SessionPreferences, NamePoolEntry, NameImpression, FeedbackEvent, RequestTrace)
 
 
-def get_sound_rejected_names(db: Session, session_id: str) -> list[str]:
-    """Names the parent currently rejects, whose latest stated reason is that they dislike the sound."""
+def get_rejected_by_reason(db: Session, session_id: str) -> dict[str, list[str]]:
+    """Names the parent currently rejects, grouped by their latest stated reason (names with no reason are left out)."""
     rejected = set(get_rejected_names(db, session_id))
     latest: dict[str, str] = {}
     for e in db.exec(select(FeedbackEvent).where(FeedbackEvent.session_id == session_id).order_by(col(FeedbackEvent.id))).all():
         if e.action in ("reject", "reject_reason") and e.name and e.reason:
             latest[e.name] = e.reason
-    return [n for n, reason in latest.items() if reason == "dislike_sound" and n in rejected]
+    out: dict[str, list[str]] = {}
+    for n, reason in latest.items():
+        if n in rejected:
+            out.setdefault(reason, []).append(n)
+    return out
+
+
+def get_sound_rejected_names(db: Session, session_id: str) -> list[str]:
+    """Names the parent currently rejects, whose latest stated reason is that they dislike the sound."""
+    return get_rejected_by_reason(db, session_id).get("dislike_sound", [])
 
 
 def delete_session_data(db: Session, session_id: str) -> dict[str, int]:

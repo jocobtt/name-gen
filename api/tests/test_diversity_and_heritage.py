@@ -111,6 +111,8 @@ async def test_precompute_shows_a_rare_heritage_name_but_not_a_rare_name_without
             return ["Lian"] if background == "Chinese" else []
 
         monkeypatch.setattr(agents, "heritage_names", fake_heritage)
+        monkeypatch.setattr("model_source.origin_classifier.predict_origin",
+                            lambda n: {"origin": "eastasian" if n == "Lian" else "latin"})
         c1 = TC._constraints()
         with_h = await precompute_candidates(TC._deps(liked=["Lucy"]), c1, cultural_background="Chinese", n_candidates=12)
         without = await precompute_candidates(TC._deps(liked=["Lucy"]), TC._constraints(), n_candidates=12)
@@ -118,3 +120,67 @@ async def test_precompute_shows_a_rare_heritage_name_but_not_a_rare_name_without
         assert "Lian" not in [x["name"] for x in without] and ds
     finally:
         TC.NAMES["F"].pop()
+
+
+# ---- other reject reasons, and the heritage boost -------------------------------------------------------
+
+def test_rejections_are_grouped_by_their_latest_reason(sqlite_engine):
+    with Session(sqlite_engine) as db:
+        db.add(D.UserSession(id="s"))
+        db.commit()
+        for n, reason in [("Ethan", "too_common"), ("Oliver", "too_common"), ("Pascal", "other"), ("Kai", None)]:
+            D.add_rejected_name(db, "s", n)
+            D.record_event(db, "s", "reject", n, reason=reason)
+        D.record_event(db, "s", "reject_reason", "Pascal", reason="too_unusual")
+        assert D.get_rejected_by_reason(db, "s") == {"too_common": ["Ethan", "Oliver"], "too_unusual": ["Pascal"]}
+
+
+def test_popularity_limits_need_two_rejections_and_use_the_least_extreme():
+    from agents import popularity_limits
+
+    class DS:
+        def get_trend(self, n, sex):
+            return {"total_count": {"A": 90000, "B": 300000, "C": 50, "D": 400}.get(n, 0)}
+
+    assert popularity_limits({"too_common": ["A", "B"]}, DS(), "M") == (90000, None)       # the rarest one called too common
+    assert popularity_limits({"too_unusual": ["C", "D"]}, DS(), "M") == (None, 400)
+    assert popularity_limits({"too_common": ["A"], "too_unusual": ["C"]}, DS(), "M") == (None, None)   # one click steers nothing
+    assert popularity_limits({}, DS(), "M") == (None, None)
+
+
+async def test_names_as_common_as_ones_rejected_for_being_common_score_lower(monkeypatch):
+    c = _constraints()
+    plain = {r["name"]: r["score"] for r in await precompute_candidates(_deps(liked=["Lucy"]), c, n_candidates=30)}
+    d = _deps(liked=["Lucy"])
+    d._reject_reasons = {"too_common": ["Emma", "Mia"]}           # the fake dataset's most common names
+    after = {r["name"]: r["score"] for r in await precompute_candidates(d, c, n_candidates=30)}
+    counts = {n: c for n, c in __import__("tests.test_candidates", fromlist=["NAMES"]).NAMES["F"]}
+    floor = min(counts["Emma"], counts["Mia"])
+    hit = [n for n in plain if n in after and counts.get(n, 0) >= floor]
+    assert hit and all(after[n] < plain[n] for n in hit)
+    assert all(after[n] == plain[n] for n in plain if n in after and counts.get(n, 0) < floor)
+
+
+def test_each_heritage_is_guaranteed_its_best_listed_agreeing_names_and_nothing_else():
+    from agents import _guarantee_heritage_presence
+    scored = [_c("Ryan", 0.8, "celtic"), _c("Sean", 0.7, "celtic"), _c("Wei", 0.4, "eastasian"), _c("Hao", 0.35, "eastasian"),
+              _c("Min", 0.3, "eastasian"), _c("Ethan", 0.45, "celtic"), _c("Kai", 0.6, "nordic")]
+    _guarantee_heritage_presence(scored, [("eastasian", ["Wei", "Hao", "Min", "Ethan"]), ("celtic", ["Sean"])])
+    got = {c["name"]: c["score"] for c in scored}
+    assert got["Wei"] > 0.65 and got["Hao"] > 0.6                       # two best Chinese names raised
+    assert got["Min"] == 0.3 and got["Ethan"] == 0.45                   # the third, and a listed name of another origin: not
+    assert got["Sean"] > 0.9 and got["Ryan"] == 0.8 and got["Kai"] == 0.6   # Irish gets its listed name, not every Irish name
+
+
+async def test_heritage_slots_reach_the_candidate_list(monkeypatch):
+    async def fake(background, sex, n=40):
+        return ["Lucy", "Mia"]
+
+    monkeypatch.setattr(agents, "heritage_names", fake)
+    monkeypatch.setattr("model_source.origin_classifier.predict_origin",
+                        lambda n: {"origin": "eastasian" if n in ("Lucy", "Mia") else "latin"})
+    monkeypatch.setattr(agents, "resolve_origin", lambda b: "eastasian")
+    base = {r["name"]: r["score"] for r in await precompute_candidates(_deps(liked=["Emma"]), _constraints(), n_candidates=30)}
+    out = {r["name"]: r["score"] for r in await precompute_candidates(
+        _deps(liked=["Emma"]), _constraints(), cultural_background="Chinese", n_candidates=30)}
+    assert all(out[n] - base[n] > 0.25 for n in ("Lucy", "Mia"))

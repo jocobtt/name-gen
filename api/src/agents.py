@@ -190,6 +190,7 @@ class NameGenDeps:
     _rejected_embeddings: list = field(default_factory=list)  # list[np.ndarray]
     _liked_names: list = field(default_factory=list)          # list[str], parallel to _liked_embeddings
     _rejected_names: list = field(default_factory=list)       # list[str], parallel to _rejected_embeddings
+    _reject_reasons: dict = field(default_factory=dict)       # reason -> names currently rejected for it
     _sound_rejected: list = field(default_factory=list)       # rejected with the reason "dislike the sound"
     pref_model: Optional[Any] = field(default=None)           # preferences.PreferenceModel
     trace: Trace = field(default_factory=Trace)               # per-request timings and LLM outcome
@@ -948,6 +949,7 @@ async def precompute_candidates(
     seeds: list[str] = []
     seen: set[str] = set()
     heritage: set[str] = set()
+    heritage_pools: list[tuple[str, list[str]]] = []      # (origin of a stated heritage, names the LLM listed for it)
 
     liked_lower = {n.lower() for n in deps._liked_names}   # already chosen — don't offer them back
     import jellyfish as _jf
@@ -987,6 +989,7 @@ async def precompute_candidates(
         # --- Seed 2b: names the LLM knows are traditional for the stated heritage ---
         # One list per stated heritage, interleaved, so no single culture fills the pool
         per_heritage = [await heritage_names(b, sex, n=max(12, 40 // len(backgrounds))) for b in backgrounds]
+        heritage_pools = [(o, names) for b, names in zip(backgrounds, per_heritage) if (o := resolve_origin(b))]
         constraints.heritage_names |= {n.lower() for names in per_heritage for n in names}     # lower real-name floor for these
         for i in range(max((len(x) for x in per_heritage), default=0)):
             for names in per_heritage:
@@ -1039,6 +1042,7 @@ async def precompute_candidates(
 
     # --- Full validation (incl. phonetic clash) + scoring ---
     sound_endings = sound_rejected_endings(deps._sound_rejected, deps._liked_names)
+    common_floor, unusual_ceiling = popularity_limits(deps._reject_reasons, deps.dataset, sex)
     scored: list[dict] = []
     for name in seeds:
         if constraints.violations(name, allow_novel=False):
@@ -1057,12 +1061,15 @@ async def precompute_candidates(
         total = result["total"]
         if sound_endings and _ending(name) in sound_endings:
             total = max(0.0, total - _SOUND_REJECT_PENALTY)      # "I don't like how these sound", said about this ending
+        count = trend_data.get("total_count", 0)
+        if (common_floor is not None and count >= common_floor) or (unusual_ceiling is not None and count <= unusual_ceiling):
+            total = max(0.0, total - _POPULARITY_PENALTY)        # "too common" / "too unusual", said about names like this
         # Small recognisability bonus: prefers the standard spelling over rare variants
         total = min(1.0, total + 0.06 * max(0.0, min(1.0, (math.log10(max(trend_data.get("total_count", 1), 1)) - 3) / 3)))
         if origin_data["origin"] in origin_keys:
             total = min(1.0, total + 0.04)   # soft nudge: the origin classifier is imperfect
         if name.lower() in heritage:
-            total = min(1.0, total + 0.10)   # the LLM named it as traditional for this heritage
+            total = min(1.0, total + _HERITAGE_LISTED_BOOST)   # the LLM named it as traditional for this heritage
         scored.append({
             "name": name,
             "origin": origin_data["origin"],
@@ -1074,6 +1081,7 @@ async def precompute_candidates(
             "nearest_liked": nearest,
         })
 
+    _guarantee_heritage_presence(scored, heritage_pools)
     scored.sort(key=lambda x: x["score"], reverse=True)
     return _diverse_pick(scored, n_candidates)
 
@@ -1082,11 +1090,45 @@ async def precompute_candidates(
 # cluster (all "-ton" names, all one culture). Each pick lowers the score of names that look like it.
 _ENDING_PENALTY = 0.05       # per already-picked name with the same last three letters
 _ORIGIN_PENALTY = 0.02       # per already-picked name beyond two with the same (predicted) origin
+# Heritage. Real session (Swiss, Irish + Chinese): Wei and Hao have taste affinity near 0.2 against 0.5+ for the top names,
+# so a flat boost never surfaced them, and a large flat boost lifted common Irish names (Ryan, Sean) instead. So the
+# boost is small for everything the LLM listed, and each stated heritage is guaranteed a couple of slots: its best listed
+# names that the origin classifier also places in that heritage (the LLM's lists end in English filler: Ethan, Kevin).
+_HERITAGE_LISTED_BOOST = 0.05
+_HERITAGE_SLOT_BOOST = 0.30
+_HERITAGE_SLOTS = 2            # per stated heritage
+
+
+def _guarantee_heritage_presence(scored: list[dict], pools: list[tuple[str, list[str]]]) -> None:
+    """Raise each heritage's best `_HERITAGE_SLOTS` listed, origin-agreeing names (in place), so none is crowded out entirely."""
+    by_name = {c["name"].lower(): c for c in scored}
+    raised: set[str] = set()
+    for origin, names in pools:
+        agreeing = [by_name[n.lower()] for n in names if n.lower() in by_name and by_name[n.lower()]["origin"] == origin
+                    and n.lower() not in raised]
+        agreeing.sort(key=lambda c: -c["score"])
+        for c in agreeing[:_HERITAGE_SLOTS]:
+            c["score"] = round(min(1.0, c["score"] + _HERITAGE_SLOT_BOOST), 3)
+            raised.add(c["name"].lower())
+_POPULARITY_PENALTY = 0.08    # for a name as common as ones rejected as too common (or as rare as ones rejected as too unusual)
 _SOUND_REJECT_PENALTY = 0.12 # for an ending the parent has repeatedly said they dislike the sound of
 
 
 def _ending(name: str) -> str:
     return name.lower()[-3:]
+
+
+def popularity_limits(reasons: dict[str, list[str]], dataset: Any, sex: str) -> tuple[float | None, float | None]:
+    """(count at or above which a name counts as 'too common', count at or below which it is 'too unusual').
+
+    Each needs at least two rejections with that reason, so one stray click does not steer anything; the limit is the
+    least extreme of them (the rarest name called too common, the commonest called too unusual).
+    """
+    def counts(reason: str) -> list[float]:
+        return [dataset.get_trend(n, sex).get("total_count", 0) for n in reasons.get(reason, [])]
+
+    common, unusual = counts("too_common"), counts("too_unusual")
+    return (min(common) if len(common) >= 2 else None, max(unusual) if len(unusual) >= 2 else None)
 
 
 def sound_rejected_endings(rejected_for_sound: list[str], liked: list[str]) -> set[str]:
@@ -1150,21 +1192,22 @@ async def load_preferences(deps: NameGenDeps) -> None:
     """Populate deps' liked/rejected lists and PreferenceModel from the session DB."""
     if not deps.session_id:
         return
-    from db import get_liked_names, get_rejected_names, get_sound_rejected_names
+    from db import get_liked_names, get_rejected_by_reason, get_rejected_names
     if deps.db_session is not None:
         liked = get_liked_names(deps.db_session, deps.session_id)
         rejected = get_rejected_names(deps.db_session, deps.session_id)
-        sound = get_sound_rejected_names(deps.db_session, deps.session_id)
+        reasons = get_rejected_by_reason(deps.db_session, deps.session_id)
     else:
         from db import engine
         from sqlmodel import Session as _Session
         with _Session(engine) as tmp_db:
             liked = get_liked_names(tmp_db, deps.session_id)
             rejected = get_rejected_names(tmp_db, deps.session_id)
-            sound = get_sound_rejected_names(tmp_db, deps.session_id)
+            reasons = get_rejected_by_reason(tmp_db, deps.session_id)
     deps._liked_names = list(liked)
     deps._rejected_names = list(rejected)
-    deps._sound_rejected = list(sound)
+    deps._reject_reasons = reasons
+    deps._sound_rejected = list(reasons.get("dislike_sound", []))
     deps.pref_model = await asyncio.to_thread(_make_pref_model, deps, liked, rejected)
 
 
