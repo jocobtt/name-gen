@@ -110,6 +110,20 @@ weak trend score, so they rarely reach the top. The LLM's "Chinese" list is also
 families (Ethan, Kevin), and it differs from run to run. The offline guarantee audit does not set a heritage, so the 1,000-use
 guarantee in the README is audited for requests without one only.
 
+**Heritage slots and reject reasons (one real session, no outcome data yet).** Two things stopped the Chinese names
+surfacing. First, the session's "medium" length setting removed Wei, Hao, Min, Bo and Jun as hard-constraint violations,
+so no boost could help (the setting is the parent's, so it stands). Second, without it their taste affinity is about 0.2
+against 0.5 or more for the top names, so a flat boost does not reach them, and a boost large enough lifted common Irish
+names (Ryan, Sean, Gabriel) instead, taking common names in the top 15 from 1 to 3 or 4. So the boost is now small (+0.05)
+for every listed name, and each stated heritage gets its best two listed names that the origin classifier also places in
+that heritage at +0.30. On the real session that put a Chinese name in the first batch (Jia, or Jun with no length
+limit) with common names unchanged at 1 of 15; which names appear still depends on the LLM's list, which varies. Reject
+reasons: `too_common` / `too_unusual` now lower names at least as common (or as rare) as the least extreme name rejected
+that way, once two names carry that reason (−0.08). In the real session `dislike_sound` was 14 of 23 stated reasons, `too_common` 3,
+`family_or_ex` 3, `other` 3; `family_or_ex`, `meaning` and `other` change nothing beyond the rejection itself, because
+nothing about a name's data says what they mean. None of this is tested against likes yet; the replay and
+promotion gate cannot judge it until real sessions accumulate.
+
 ## What this can and cannot tell you
 
 - Position effects: the raw like rate by shown position mixes position with ranker quality. `breakdowns.py` also shows
