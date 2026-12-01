@@ -1,7 +1,7 @@
 # Design notes
 
 A short tour for a reviewer: what the system is, the decisions I would defend, what I got wrong, how a change is
-judged, and where the evidence for each claim lives. The [README](../README.md) has the full evaluation narrative;
+judged, and where the evidence for each claim lives. The [README](../README.md) has the headline results;
 [OBSERVABILITY.md](OBSERVABILITY.md) has the logging and replay design.
 
 ## What it is
