@@ -1,0 +1,234 @@
+services:
+  # PostgreSQL — persistent preferences storage
+  postgres:
+    image: postgres:16-alpine
+    container_name: name-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-namegen}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - name-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M
+
+  # OpenSearch Vector DB (local dev — replaces Pinecone to avoid per-query costs)
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: name-opensearch
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - plugins.security.disabled=true
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+      - OPENSEARCH_JAVA_OPTS=-Xms256m -Xmx256m
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "9200:9200"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    networks:
+      - name-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -qE 'green|yellow'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+        reservations:
+          cpus: '0.25'
+          memory: 512M
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "2"
+
+  # One-shot seeding container — run manually with:
+  #   docker-compose --profile seed run --rm seed-opensearch
+  seed-opensearch:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: name-seed
+    command: ["python", "scripts/seed_opensearch.py", "--verify"]
+    environment:
+      - OPENSEARCH_URL=http://opensearch:9200
+      - OPENSEARCH_INDEX=baby_names
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    networks:
+      - name-network
+    profiles:
+      - seed
+
+  # Backend API Service
+  name-api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: name-api
+    restart: unless-stopped
+
+    # Port mapping - expose API to host
+    ports:
+      - "${API_PORT:-8000}:8000"
+
+    # Environment variables
+    env_file:
+      - .env
+
+    environment:
+      # API Configuration
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+      - API_RELOAD=false
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - LOG_FORMAT=${LOG_FORMAT:-json}  # Use JSON logs in production
+      - APP_ENV=${APP_ENV:-production}
+
+
+      # Vector search (opensearch for local, pinecone for prod)
+      - VECTOR_BACKEND=${VECTOR_BACKEND:-opensearch}
+      - OPENSEARCH_URL=http://opensearch:9200
+      - OPENSEARCH_INDEX=baby_names
+
+      # Database (override .env so container uses internal hostname)
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@name-postgres:5432/${POSTGRES_DB:-namegen}
+
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL}
+
+    # Networks - use bridge network to connect to Redis
+    networks:
+      - name-network
+
+    # Ollama runs on the host. Docker Desktop (Mac/Windows) provides host.docker.internal itself;
+    # overriding it with host-gateway makes a loopback-only Ollama unreachable. On Linux, add:
+    #   extra_hosts: ["host.docker.internal:host-gateway"]
+
+    # Depends on Redis, OpenSearch, and Postgres
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_started
+
+    # Volumes for logs
+    volumes:
+      - ./logs:/app/logs
+      - hf-cache:/work/.cache/huggingface
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G      # torch + embedding model + name data use ~850 MiB before any request
+        reservations:
+          cpus: '0.5'
+          memory: 1G
+
+    # Logging
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Healthcheck
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10m   # first boot seeds ~8k names into OpenSearch (the old 95k-name index took ~4.5 min); no failures count meanwhile
+
+  # Frontend Service (Next.js)
+  name-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: name-frontend
+    restart: unless-stopped
+
+    # Ports - expose to host
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+
+    environment:
+      - API_URL=http://name-api:8000
+
+    # Depends on backend
+    depends_on:
+      name-api:
+        condition: service_healthy
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+    # Logging
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+    # Network
+    networks:
+      - name-network
+
+    # Healthcheck
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 15s
+
+networks:
+  name-network:
+    driver: bridge
+
+volumes:
+  hf-cache:
+    driver: local
+  postgres-data:
+    driver: local
+  opensearch-data:
+    driver: local
