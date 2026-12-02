@@ -1,0 +1,333 @@
+"""Two baselines that test the design's central claims.
+
+  ranker  Is the naive-Bayes + kNN taste model worth having, or would an off-the-shelf discriminative
+          model on the same features do as well? Logistic regression is trained per trial on the liked
+          names (positives) against a random sample of the universe (unlabelled, treated as negatives).
+          Uses exactly the likes of run_eval.py's "likes only" cells, so numbers are paired with
+          RESULTS.md. No LLM needed.  -> BASELINE_RANKER.md
+
+  llm     "Code decides, the LLM only explains": what happens if the LLM decides instead? The same
+          random parents as the guarantee audit get the same constraints in plain language and ask a
+          local LLM for 5 names per round, 3 rounds. Both arms are scored with the audit's independent
+          checker. Needs Ollama.  -> BASELINE_LLM.md
+
+Usage (from api/):
+    uv run python eval/baselines.py ranker [--trials 20]
+    uv run python eval/baselines.py llm [--scenarios 40] [--model gemma4:latest]
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import random
+import statistics
+import sys
+import time
+import urllib.request
+from collections import Counter
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "src"))
+sys.path.insert(0, str(HERE))
+
+import jellyfish  # noqa: E402
+import numpy as np  # noqa: E402
+
+import run_eval as R  # noqa: E402
+
+
+def mean_se(values: list[float]) -> tuple[float, float]:
+    return R.mean_se(values) if len(values) > 1 else (values[0], 0.0)
+
+
+# --------------------------------------------------------------------------------------
+# ranker baseline
+# --------------------------------------------------------------------------------------
+
+N_NEGATIVES = 400        # unlabelled universe names used as negatives for the discriminative model
+
+
+def lr_scores(world: R.World, sex: str, cands: list[str], likes: list[str], rng: random.Random,
+              use_embeddings: bool) -> dict[str, float]:
+    from scipy.sparse import csr_matrix, hstack
+    from sklearn.feature_extraction import DictVectorizer
+    from sklearn.linear_model import LogisticRegression
+
+    helper = R.make_model(world, sex, [], [])      # only used for its cached feature extraction
+
+    def feats(n: str) -> dict[str, str]:
+        return {f"{k}={v}": 1 for k, v in helper._features(n, with_origin=False).items()}
+
+    pool = [n for n in world.universe[sex] if n not in set(likes)]
+    negatives = rng.sample(pool, min(N_NEGATIVES, len(pool)))
+    train = likes + negatives
+    y = np.array([1] * len(likes) + [0] * len(negatives))
+
+    vec = DictVectorizer()
+    x_train = vec.fit_transform([feats(n) for n in train])
+    x_cand = vec.transform([feats(n) for n in cands])
+    if use_embeddings:
+        e_train = csr_matrix(np.array([world.embed(n) for n in train]))
+        e_cand = csr_matrix(np.array([world.embed(n) for n in cands]))
+        x_train, x_cand = hstack([x_train, e_train]).tocsr(), hstack([x_cand, e_cand]).tocsr()
+
+    clf = LogisticRegression(C=0.3, class_weight="balanced", max_iter=300)
+    clf.fit(x_train, y)
+    return dict(zip(cands, clf.decision_function(x_cand)))
+
+
+def ranker_suite(world: R.World, trials: int) -> dict:
+    methods = ["random", "popularity", "naive Bayes + kNN (shipped)", "logistic regression, profile features",
+               "logistic regression, profile + embeddings"]
+    res = {m: {k: [] for k in R.KS} for m in methods}
+    total = len(world.personas) * len(R.KS) * trials
+    done, t0 = 0, time.time()
+    for label, (sex, names) in world.personas.items():
+        for k in R.KS:
+            for t in range(trials):
+                rng = random.Random(f"{label}|{k}|likes only|{t}")      # same likes as run_eval
+                likes = rng.sample(names, k)
+                positives = set(names) - set(likes)
+                cands = [n for n in world.universe[sex] if n not in set(likes)]
+                base = R.score_all(world, sex, cands, likes, [], rng)
+                scores = {
+                    "random": base["random"],
+                    "popularity": base["popularity"],
+                    "naive Bayes + kNN (shipped)": base["full model"],
+                    "logistic regression, profile features": lr_scores(world, sex, cands, likes, random.Random(t), False),
+                    "logistic regression, profile + embeddings": lr_scores(world, sex, cands, likes, random.Random(t), True),
+                }
+                for m in methods:
+                    res[m][k].append(R.metrics(R.rank_by(scores[m], rng), positives & set(cands)))
+                done += 1
+                if done % 40 == 0:
+                    print(f"[baseline] ranker {done}/{total} ({time.time() - t0:.0f}s)", flush=True)
+    return res
+
+
+def render_ranker(world: R.World, res: dict, trials: int) -> str:
+    L = ["# Baseline: discriminative ranker vs the shipped taste model\n",
+         f"Generated by `api/eval/baselines.py ranker` ({time.strftime('%Y-%m-%d')}). No LLM involved.\n",
+         "Same trials as the \"likes only\" cells of [`RESULTS.md`](RESULTS.md) (same simulated parents, same liked names, "
+         f"same ~{len(world.universe['F']):,}/{len(world.universe['M']):,} candidates; {len(world.personas)} personas × {trials} trials per k). "
+         "The logistic-regression baselines see exactly the same information as the shipped model: the liked names "
+         f"are the positives and {N_NEGATIVES} random universe names are the negatives (the standard positive-unlabelled trick), "
+         "with C=0.3 and balanced class weights. ± is the standard error across trials.\n"]
+    for k in R.KS:
+        L += [f"### k = {k} liked names\n", "| Method | Recall@50 | Hit@10 | MRR | AUC |", "|---|---|---|---|---|"]
+        for m, per_k in res.items():
+            cells = []
+            for key in ("recall@50", "hit@10", "mrr", "auc"):
+                mu, se = mean_se([x[key] for x in per_k[k]])
+                cells.append(f"{mu:.3f} ± {se:.3f}")
+            L.append(f"| {m} | " + " | ".join(cells) + " |")
+        L.append("")
+    ours, lr = "naive Bayes + kNN (shipped)", "logistic regression, profile + embeddings"
+    L.append("### Paired difference, shipped − logistic regression (profile + embeddings)\n")
+    L.append("| k | ΔAUC | ΔHit@10 |\n|---|---|---|")
+    for k in R.KS:
+        d_auc = [a["auc"] - b["auc"] for a, b in zip(res[ours][k], res[lr][k])]
+        d_hit = [a["hit@10"] - b["hit@10"] for a, b in zip(res[ours][k], res[lr][k])]
+        (ma, sa), (mh, sh) = mean_se(d_auc), mean_se(d_hit)
+        L.append(f"| {k} | {ma:+.3f} ± {sa:.3f} | {mh:+.3f} ± {sh:.3f} |")
+    L.append("")
+    return "\n".join(L)
+
+
+# --------------------------------------------------------------------------------------
+# llm baseline
+# --------------------------------------------------------------------------------------
+
+LENGTH_TEXT = {"short": "1 or 2 syllables", "medium": "2 or 3 syllables", "long": "3 or more syllables"}
+
+
+def build_prompt(sc, shown: list[str], n: int) -> str:
+    lines = [f"Suggest {n} baby {sc.gender} names that are real, established names.", "Requirements:"]
+    if sc.letter:
+        lines.append(f"- Every name must start with the letter {sc.letter}.")
+    if sc.length:
+        lines.append(f"- Every name must have {LENGTH_TEXT[sc.length]}.")
+    if sc.siblings:
+        lines.append(f"- The child's siblings are named {', '.join(sc.siblings)}. Do not suggest those names, "
+                     "and do not suggest any name that starts with the same letter as a sibling's name.")
+    if sc.last:
+        lines.append(f"- The last name is {sc.last}; do not suggest {sc.last} itself.")
+    avoid = list(sc.avoid) + list(sc.rejected) + shown
+    if avoid:
+        lines.append(f"- Never suggest any of these names: {', '.join(avoid)}.")
+    if sc.liked:
+        lines.append(f"- The parents like these names, so match their taste: {', '.join(sc.liked)}.")
+    if sc.styles:
+        lines.append(f"- Style: {', '.join(sc.styles).replace('_', ' ')}.")
+    lines.append('Reply with JSON only: {"names": ["Name1", "Name2", ...]}')
+    return "\n".join(lines)
+
+
+def ask_llm(base_url: str, model: str, prompt: str, seed: int) -> tuple[list[str], float]:
+    body = json.dumps({
+        "model": model, "stream": False, "think": False, "format": "json",
+        "messages": [{"role": "user", "content": prompt}],
+        "options": {"temperature": 0.7, "seed": seed},
+    }).encode()
+    req = urllib.request.Request(f"{base_url}/api/chat", data=body, headers={"Content-Type": "application/json"})
+    t = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=300) as r:
+            content = json.load(r)["message"]["content"]
+        names = [str(x).strip() for x in json.loads(content).get("names", []) if str(x).strip()]
+    except Exception as exc:          # a malformed or failed reply counts as an empty round
+        print(f"[baseline] llm call failed: {exc!r}", flush=True)
+        names = []
+    return names, time.time() - t
+
+
+async def pipeline_round(deps, world, sc, shown: list[str], n: int) -> list[str]:
+    from agents import _make_pref_model, build_constraints, precompute_candidates
+    from types import SimpleNamespace
+
+    deps._liked_names, deps._rejected_names = sc.liked, sc.rejected
+    deps.pref_model = _make_pref_model(deps, sc.liked, sc.rejected) if (sc.liked or sc.rejected) else None
+    req = SimpleNamespace(gender=sc.gender, length=sc.length, starting_letter=sc.letter, styles=sc.styles,
+                          last_name=sc.last, siblings=sc.siblings, names_to_avoid=list(sc.avoid) + shown,
+                          background1=None, background2=None)
+    out = await precompute_candidates(deps, build_constraints(req, deps), preferred_length=sc.length,
+                                      preferred_letter=sc.letter, styles=sc.styles, n_candidates=15)
+    return [x["name"] for x in out[:n]]
+
+
+def score_arm(world, scenarios, rounds_by_scenario, latencies) -> dict:
+    c = Counter()
+    kinds: Counter = Counter()
+    for sc, rounds in zip(scenarios, rounds_by_scenario):
+        shown: list[str] = []
+        codes: set[str] = set()
+        for names in rounds:
+            c["rounds"] += 1
+            clean = len(names) == 5
+            for name in names:
+                c["names"] += 1
+                bad = R.independent_violations(world, name, sc)
+                hard = [b for b in bad if b != "not a real name"]
+                if hard:
+                    c["hard_violations"] += 1
+                    clean = False
+                    kinds.update(h.split(" ")[0] if h.startswith(("letter", "length")) else h for h in hard)
+                if "not a real name" in bad:
+                    c["not_real"] += 1
+                    clean = False
+                if name.lower() in {s.lower() for s in shown}:
+                    c["repeats"] += 1
+                    clean = False
+                code = jellyfish.metaphone(name)
+                if len(code) >= 2 and code in codes:
+                    c["phonetic_dupes"] += 1
+                    clean = False
+            if len(names) < 5:
+                c["short_rounds"] += 1
+            c["clean_rounds"] += clean
+            shown += names
+            codes |= {jellyfish.metaphone(n) for n in names if len(jellyfish.metaphone(n)) >= 2}
+    return {"counts": c, "kinds": kinds, "latency": latencies}
+
+
+def render_llm(model: str, scenarios: int, arms: dict) -> str:
+    L = ["# Baseline: let the LLM pick the names\n",
+         f"Generated by `api/eval/baselines.py llm` ({time.strftime('%Y-%m-%d')}). {scenarios} random parents × 3 rounds × 5 names "
+         "(the same scenario generator and independent checker as the guarantee audit in `run_eval.py`).\n",
+         f"**LLM-only arm:** `{model}` via Ollama, temperature 0.7, no tools. Each round it gets every constraint in plain language "
+         "(letter, syllable range, siblings, last name, avoid and rejected lists, names already shown, liked names, style) "
+         "and returns five names as JSON. No validation, retries, or repair. This is the strongest fair version of "
+         "\"just prompt it\": the model is told everything the pipeline is told.\n"
+         "**Pipeline arm:** the production candidate search (`precompute_candidates`), no LLM.\n",
+         "A name counts against a *round* being clean if it breaks a hard constraint, is not an established name "
+         "(fewer than 1,000 recorded uses since 1970, i.e. invented or very rare), repeats an earlier name, or sounds like one "
+         "(same Metaphone code); a round is also not clean if it has fewer than 5 names.\n",
+         "| | Pipeline | LLM only |", "|---|---|---|"]
+
+    def pct(a, key):
+        c = a["counts"]
+        return f"{c[key]} / {c['names']} ({100 * c[key] / max(c['names'], 1):.1f}%)"
+
+    p, l = arms["pipeline"], arms["llm"]
+    rows = [
+        ("Names returned", f"{p['counts']['names']}", f"{l['counts']['names']}"),
+        ("Hard-constraint violations (letter, length, siblings, avoid, last name)", pct(p, "hard_violations"), pct(l, "hard_violations")),
+        ("Not an established name (invented or very rare)", pct(p, "not_real"), pct(l, "not_real")),
+        ("Exact repeats across rounds", pct(p, "repeats"), pct(l, "repeats")),
+        ("Sound-alike repeats across rounds", pct(p, "phonetic_dupes"), pct(l, "phonetic_dupes")),
+        ("Rounds with fewer than 5 names", f"{p['counts']['short_rounds']} / {p['counts']['rounds']}", f"{l['counts']['short_rounds']} / {l['counts']['rounds']}"),
+        ("**Clean rounds** (5 names, no problem of any kind)", f"{p['counts']['clean_rounds']} / {p['counts']['rounds']} ({100 * p['counts']['clean_rounds'] / p['counts']['rounds']:.0f}%)",
+         f"{l['counts']['clean_rounds']} / {l['counts']['rounds']} ({100 * l['counts']['clean_rounds'] / l['counts']['rounds']:.0f}%)"),
+    ]
+    for lat_name, arm in (("pipeline", p), ("llm", l)):
+        lat = sorted(arm["latency"])
+        arm["lat_text"] = f"p50 {statistics.median(lat):.2f}s, p95 {lat[min(len(lat) - 1, int(0.95 * len(lat)))]:.2f}s"
+    rows.append(("Latency per round", p["lat_text"], l["lat_text"]))
+    for a, b, c in rows:
+        L.append(f"| {a} | {b} | {c} |")
+    L.append("")
+    if l["kinds"]:
+        L.append("LLM-only hard-constraint violations by kind: " + ", ".join(f"{k} {v}" for k, v in l["kinds"].most_common()) + ".\n")
+    L.append("**What this does and doesn't show.** It measures constraint-following and bookkeeping, where code has a built-in "
+             "advantage; it says nothing about which arm's names *taste* better (that needs real users). The pipeline's zero "
+             "violations are by construction (the checker and the filter agree on the rules, though they are separately "
+             "implemented), so the interesting number is how often an unassisted LLM breaks them. LLM output is sampled, so "
+             "exact counts vary by run and model; the order of magnitude is the point. The pipeline's latency excludes the LLM "
+             "blurb step it adds in production.\n")
+    return "\n".join(L)
+
+
+async def llm_suite(world: R.World, scenarios: int, model: str, base_url: str) -> dict:
+    from agents import NameGenDeps
+
+    class Vec:
+        def get_embedding(self, text): return world.embed(text)
+        def search(self, q, sex, k): return []
+
+    deps = NameGenDeps(vector_search=Vec(), dataset=world.ds)
+    rng = random.Random(2024)
+    scs = [R.sample_scenario(world, rng) for _ in range(scenarios)]
+    pipe_rounds, llm_rounds, pipe_lat, llm_lat = [], [], [], []
+    for i, sc in enumerate(scs):
+        p_shown: list[str] = []
+        l_shown: list[str] = []
+        p_r, l_r = [], []
+        for r in range(3):
+            t = time.time()
+            names = await pipeline_round(deps, world, sc, p_shown, 5)
+            pipe_lat.append(time.time() - t)
+            p_r.append(names)
+            p_shown += names
+            names, dt = await asyncio.to_thread(ask_llm, base_url, model, build_prompt(sc, l_shown, 5), i * 10 + r)
+            llm_lat.append(dt)
+            l_r.append(names)
+            l_shown += names
+        pipe_rounds.append(p_r)
+        llm_rounds.append(l_r)
+        print(f"[baseline] llm {i + 1}/{scenarios}", flush=True)
+    return {"pipeline": score_arm(world, scs, pipe_rounds, pipe_lat), "llm": score_arm(world, scs, llm_rounds, llm_lat)}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("which", choices=["ranker", "llm"])
+    ap.add_argument("--trials", type=int, default=20)
+    ap.add_argument("--scenarios", type=int, default=40)
+    ap.add_argument("--model", default="gemma4:latest")
+    ap.add_argument("--ollama", default="http://localhost:11434")
+    args = ap.parse_args()
+    world = R.World()
+    if args.which == "ranker":
+        text = render_ranker(world, ranker_suite(world, args.trials), args.trials)
+        (HERE / "BASELINE_RANKER.md").write_text(text)
+    else:
+        arms = asyncio.run(llm_suite(world, args.scenarios, args.model, args.ollama))
+        (HERE / "BASELINE_LLM.md").write_text(render_llm(args.model, args.scenarios, arms))
+    print("[baseline] done")
+
+
+if __name__ == "__main__":
+    main()

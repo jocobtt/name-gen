@@ -1,0 +1,15 @@
+*.tfstate 
+*.tfstate.backup
+*/.terraform
+/baby_name_gen 
+__pycache__/
+*.pyc
+*.csv
+!api/src/train/name_origins.csv
+*.env
+.terraform*
+*.terraform.lock.hcl
+*node_modules/
+*/node_modules/
+
+!api/src/data/pre1970.csv
